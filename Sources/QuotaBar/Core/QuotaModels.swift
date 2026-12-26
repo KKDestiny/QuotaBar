@@ -92,6 +92,39 @@ enum DisplayMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum MenuBarLayout: String, Codable, CaseIterable, Identifiable {
+    case separate
+    case merged
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .separate: return "分开"
+        case .merged: return "合并"
+        }
+    }
+}
+
+/// 菜单栏百分比按哪个额度窗口显示（按量计费供应商始终显示余额，不受此设置影响）
+enum BarWindowSelection: String, Codable, CaseIterable, Identifiable {
+    case auto
+    case fiveHour
+    case weekly
+    case monthly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "自动（最接近用尽）"
+        case .fiveHour: return "5 小时额度"
+        case .weekly: return "周额度"
+        case .monthly: return "月额度"
+        }
+    }
+}
+
 struct ProviderConfig: Codable, Identifiable, Equatable {
     var id: UUID
     var name: String
@@ -143,25 +176,37 @@ struct ProviderConfig: Codable, Identifiable, Equatable {
 
 struct AppConfig: Codable {
     var providers: [ProviderConfig] = []
+    var layoutMode: MenuBarLayout = .separate
+    /// 合并布局下菜单栏只显示的默认供应商；未设置或不可见时回退到第一个已勾选供应商
+    var defaultProviderID: UUID?
     var displayMode: DisplayMode = .used
+    var barWindow: BarWindowSelection = .auto
     var refreshMinutes: Int = 5
 
     static let refreshOptions = [1, 5, 10, 30, 60]
 
-    init(providers: [ProviderConfig] = [], displayMode: DisplayMode = .used, refreshMinutes: Int = 5) {
+    init(providers: [ProviderConfig] = [], layoutMode: MenuBarLayout = .separate,
+         defaultProviderID: UUID? = nil, displayMode: DisplayMode = .used,
+         barWindow: BarWindowSelection = .auto, refreshMinutes: Int = 5) {
         self.providers = providers
+        self.layoutMode = layoutMode
+        self.defaultProviderID = defaultProviderID
         self.displayMode = displayMode
+        self.barWindow = barWindow
         self.refreshMinutes = refreshMinutes
     }
 
     enum CodingKeys: String, CodingKey {
-        case providers, displayMode, refreshMinutes
+        case providers, layoutMode, defaultProviderID, displayMode, barWindow, refreshMinutes
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         providers = try c.decodeIfPresent([ProviderConfig].self, forKey: .providers) ?? []
+        layoutMode = try c.decodeIfPresent(MenuBarLayout.self, forKey: .layoutMode) ?? .separate
+        defaultProviderID = try c.decodeIfPresent(UUID.self, forKey: .defaultProviderID)
         displayMode = try c.decodeIfPresent(DisplayMode.self, forKey: .displayMode) ?? .used
+        barWindow = try c.decodeIfPresent(BarWindowSelection.self, forKey: .barWindow) ?? .auto
         let minutes = try c.decodeIfPresent(Int.self, forKey: .refreshMinutes) ?? 5
         refreshMinutes = AppConfig.refreshOptions.contains(minutes) ? minutes : 5
     }
@@ -186,6 +231,18 @@ struct QuotaWindow: Codable, Identifiable, Equatable {
 
     var remainingPercent: Double {
         max(0, 100 - usedPercent)
+    }
+
+    enum Period {
+        case fiveHour, weekly, monthly, other
+    }
+
+    /// 按窗口标签归类；兼容带模型名前缀的标签（如「MiniMax · 5 小时」）
+    var period: Period {
+        if label.contains("月") { return .monthly }
+        if label.contains("周") { return .weekly }
+        if label.contains("小时") || dynamic { return .fiveHour }
+        return .other
     }
 }
 
@@ -243,9 +300,23 @@ struct QuotaSnapshot: Codable, Equatable {
         self.error = error
     }
 
-    /// 窗口里已用比例最高的那个（菜单栏显示的百分比、颜色都以它为准）
+    /// 窗口里已用比例最高的那个
     var worstWindow: QuotaWindow? {
         windows.max { $0.usedPercent < $1.usedPercent }
+    }
+
+    /// 菜单栏显示的窗口：按设置选 5 小时 / 周 / 月；所选窗口不存在时回退到最接近用尽的窗口
+    func barWindow(_ selection: BarWindowSelection) -> QuotaWindow? {
+        switch selection {
+        case .auto:
+            return worstWindow
+        case .fiveHour:
+            return windows.first { $0.period == .fiveHour } ?? worstWindow
+        case .weekly:
+            return windows.first { $0.period == .weekly } ?? worstWindow
+        case .monthly:
+            return windows.first { $0.period == .monthly } ?? worstWindow
+        }
     }
 
     var hasAnyData: Bool {

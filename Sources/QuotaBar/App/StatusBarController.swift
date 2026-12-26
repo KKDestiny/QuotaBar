@@ -34,8 +34,14 @@ final class StatusBarController: NSObject {
     private let statusItem: NSStatusItem
     private let barView = MenuBarView()
     private let panel = HoverPanel()
-    private var hosting: TrackingHostingView<ProviderDetailView>?
-    private var currentPanelProvider: UUID?
+
+    private enum PanelTarget: Equatable {
+        case provider(UUID)
+        case merged
+    }
+
+    private var hosting: TrackingHostingView<AnyView>?
+    private var panelTarget: PanelTarget?
     private var panelMouseInside = false
     private var showTimer: Timer?
     private var hideTimer: Timer?
@@ -58,6 +64,14 @@ final class StatusBarController: NSObject {
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 
+    private var activeBarProviderID: UUID? {
+        switch panelTarget {
+        case .provider(let id): return id
+        case .merged: return center.resolvedDefaultProviderID
+        case .none: return nil
+        }
+    }
+
     // MARK: - 菜单栏
 
     private func configureBar() {
@@ -66,9 +80,17 @@ final class StatusBarController: NSObject {
         }
         barView.onClickProvider = { [weak self] id in
             guard let self else { return }
+            if self.center.config.layoutMode == .merged {
+                if self.panelTarget == .merged, self.panel.isVisible {
+                    self.hidePanel()
+                } else {
+                    self.showMergedPanel()
+                }
+                return
+            }
             self.center.manualRefresh(id)
-            if self.currentPanelProvider != id {
-                self.showPanel(providerID: id)
+            if self.panelTarget != .provider(id) {
+                self.showProviderPanel(providerID: id)
             }
         }
         barView.onClickEmpty = { [weak self] in
@@ -97,8 +119,17 @@ final class StatusBarController: NSObject {
 
     private func centerDidChange() {
         refreshBar()
-        if let id = currentPanelProvider {
-            guard let provider = center.provider(id), provider.showInBar else {
+        guard let target = panelTarget else { return }
+        switch target {
+        case .provider(let id):
+            guard center.config.layoutMode == .separate,
+                  let provider = center.provider(id), provider.showInBar else {
+                hidePanel()
+                return
+            }
+            scheduleRefit()
+        case .merged:
+            guard center.config.layoutMode == .merged, !center.visibleProviders.isEmpty else {
                 hidePanel()
                 return
             }
@@ -111,8 +142,11 @@ final class StatusBarController: NSObject {
             providers: center.config.providers,
             snapshots: center.snapshots,
             displayMode: center.config.displayMode,
+            barWindow: center.config.barWindow,
+            layoutMode: center.config.layoutMode,
+            defaultProviderID: center.resolvedDefaultProviderID,
             refreshingIDs: center.refreshingIDs,
-            activeProviderID: currentPanelProvider
+            activeProviderID: activeBarProviderID
         )
         let height = NSStatusBar.system.thickness
         statusItem.length = width
@@ -128,17 +162,22 @@ final class StatusBarController: NSObject {
         showTimer?.invalidate()
         showTimer = nil
 
+        if center.config.layoutMode == .merged {
+            // 合并布局：只有点击默认供应商才展开，悬停不自动弹出
+            if id == nil { scheduleHide() }
+            return
+        }
         guard let id else {
             scheduleHide()
             return
         }
-        if currentPanelProvider == id, panel.isVisible { return }
+        if panelTarget == .provider(id), panel.isVisible { return }
 
-        let delay: TimeInterval = currentPanelProvider == nil ? 0.18 : 0.08
+        let delay: TimeInterval = panelTarget == nil ? 0.18 : 0.08
         showTimer = makeTimer(after: delay) { [weak self] in
             guard let self else { return }
             guard self.barView.hoveredID == id, self.center.provider(id) != nil else { return }
-            self.showPanel(providerID: id)
+            self.showProviderPanel(providerID: id)
         }
     }
 
@@ -146,7 +185,7 @@ final class StatusBarController: NSObject {
         hideTimer?.invalidate()
         hideTimer = makeTimer(after: delay) { [weak self] in
             guard let self else { return }
-            guard self.currentPanelProvider != nil else { return }
+            guard self.panelTarget != nil else { return }
             if let hovered = self.barView.hoveredID, self.center.provider(hovered) != nil { return }
             if self.panelMouseInside { return }
             self.hidePanel()
@@ -174,39 +213,56 @@ final class StatusBarController: NSObject {
 
     // MARK: - 详情面板
 
-    private func showPanel(providerID: UUID) {
+    private func showProviderPanel(providerID: UUID) {
         guard let provider = center.provider(providerID), provider.showInBar else { return }
+        setPanelRoot(AnyView(ProviderDetailView(
+            center: center,
+            providerID: providerID,
+            onOpenSettings: openSettingsFromPanel
+        )))
+        panelTarget = .provider(providerID)
+        panelMouseInside = false
+        layoutPanel(anchorProviderID: providerID, initial: true)
+        panel.orderFrontRegardless()
+        refreshBar()
+    }
+
+    private func showMergedPanel() {
+        guard center.config.layoutMode == .merged, let anchor = center.resolvedDefaultProviderID else { return }
+        setPanelRoot(AnyView(MergedProviderPanelView(
+            center: center,
+            onOpenSettings: openSettingsFromPanel
+        )))
+        panelTarget = .merged
+        panelMouseInside = false
+        layoutPanel(anchorProviderID: anchor, initial: true)
+        panel.orderFrontRegardless()
+        refreshBar()
+    }
+
+    private func setPanelRoot(_ root: AnyView) {
         if hosting == nil {
-            let host = TrackingHostingView(rootView: makeDetailView(providerID: providerID))
+            let host = TrackingHostingView(rootView: root)
             host.onMouseEnter = { [weak self] in self?.panelMouseEntered() }
             host.onMouseExit = { [weak self] in self?.panelMouseExited() }
             hosting = host
             panel.contentView = host
         } else {
-            hosting?.rootView = makeDetailView(providerID: providerID)
+            hosting?.rootView = root
         }
-        currentPanelProvider = providerID
-        panelMouseInside = false
-        layoutPanel(providerID: providerID, initial: true)
-        panel.orderFrontRegardless()
-        refreshBar()
     }
 
-    private func makeDetailView(providerID: UUID) -> ProviderDetailView {
-        ProviderDetailView(
-            center: center,
-            providerID: providerID,
-            onOpenSettings: { [weak self] in
-                guard let self else { return }
-                self.hidePanel()
-                self.onOpenSettings()
-            }
-        )
+    private var openSettingsFromPanel: () -> Void {
+        { [weak self] in
+            guard let self else { return }
+            self.hidePanel()
+            self.onOpenSettings()
+        }
     }
 
-    private func layoutPanel(providerID: UUID, initial: Bool) {
-        guard let hosting, let chipRect = barView.rectForChip(providerID) else { return }
-        let width: CGFloat = 340
+    private func layoutPanel(anchorProviderID: UUID, initial: Bool) {
+        guard let hosting, let chipRect = barView.rectForChip(anchorProviderID) else { return }
+        let width: CGFloat = panelTarget == .merged ? 360 : 340
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: 10)
         hosting.layoutSubtreeIfNeeded()
         let height = max(96, ceil(hosting.fittingSize.height))
@@ -240,8 +296,8 @@ final class StatusBarController: NSObject {
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard let self else { return }
             self.refitScheduled = false
-            guard let id = self.currentPanelProvider, self.panel.isVisible else { return }
-            self.layoutPanel(providerID: id, initial: false)
+            guard let anchor = self.activeBarProviderID, self.panel.isVisible else { return }
+            self.layoutPanel(anchorProviderID: anchor, initial: false)
         }
     }
 
@@ -251,9 +307,9 @@ final class StatusBarController: NSObject {
         hideTimer?.invalidate()
         hideTimer = nil
         panelMouseInside = false
-        guard panel.isVisible || currentPanelProvider != nil else { return }
+        guard panel.isVisible || panelTarget != nil else { return }
         panel.orderOut(nil)
-        currentPanelProvider = nil
+        panelTarget = nil
         refreshBar()
     }
 

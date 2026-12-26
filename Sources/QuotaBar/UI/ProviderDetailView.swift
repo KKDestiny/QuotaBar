@@ -54,6 +54,24 @@ struct ProviderDetailView: View {
     let providerID: UUID
     var onOpenSettings: () -> Void = {}
 
+    var body: some View {
+        ProviderDetailContent(center: center, providerID: providerID, onOpenSettings: onOpenSettings)
+            .frame(width: 340, alignment: .leading)
+            .background(VisualEffectBackground(material: .popover))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 1)
+            )
+    }
+}
+
+/// 单个供应商的详细内容（头部 / 用量 / 底部复制按钮），不含外框与背景，便于嵌套进合并面板
+struct ProviderDetailContent: View {
+    @ObservedObject var center: QuotaCenter
+    let providerID: UUID
+    var onOpenSettings: () -> Void = {}
+
     @State private var copyFeedback: String?
     @State private var feedbackGeneration = 0
 
@@ -72,13 +90,7 @@ struct ProviderDetailView: View {
                     .padding(18)
             }
         }
-        .frame(width: 340, alignment: .leading)
-        .background(VisualEffectBackground(material: .popover))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 1)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: providerID) { _ in
             copyFeedback = nil
             feedbackGeneration += 1
@@ -111,13 +123,16 @@ struct ProviderDetailView: View {
             }
             Spacer(minLength: 4)
             if refreshing {
+                // 刷新中：显示转圈动画（最少 0.7s，由 QuotaCenter 保证）
                 ProgressView()
                     .controlSize(.small)
-                    .scaleEffect(0.65)
-                    .frame(width: 14, height: 14)
-            }
-            PanelIconButton(systemName: "arrow.clockwise", help: "刷新该供应商") {
-                center.manualRefresh(provider.id)
+                    .scaleEffect(0.72)
+                    .frame(width: 22, height: 22)
+                    .help("正在刷新…")
+            } else {
+                PanelIconButton(systemName: "arrow.clockwise", help: "刷新该供应商") {
+                    center.manualRefresh(provider.id)
+                }
             }
             PanelIconButton(systemName: "gearshape", help: "设置") {
                 onOpenSettings()
@@ -350,6 +365,82 @@ struct ProviderDetailView: View {
                 copyFeedback = nil
             }
         }
+    }
+}
+
+/// 合并布局面板：点击菜单栏的默认供应商后展开，纵向展示所有已勾选供应商的完整用量信息
+struct MergedProviderPanelView: View {
+    @ObservedObject var center: QuotaCenter
+    var onOpenSettings: () -> Void = {}
+
+    var body: some View {
+        let visible = center.config.providers.filter { $0.showInBar }
+        let anyRefreshing = visible.contains { center.refreshingIDs.contains($0.id) }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("全部供应商")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(visible.count) 个")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 4)
+                if anyRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.72)
+                        .frame(width: 22, height: 22)
+                        .help("正在刷新…")
+                } else {
+                    PanelIconButton(systemName: "arrow.clockwise", help: "刷新全部") {
+                        center.refreshAll()
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor).opacity(0.45))
+                .frame(height: 1)
+
+            if visible.isEmpty {
+                Text("没有在设置中勾选供应商")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .padding(18)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, provider in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(Color(nsColor: .separatorColor).opacity(0.45))
+                                    .frame(height: 1)
+                                    .padding(.horizontal, 14)
+                            }
+                            ProviderDetailContent(
+                                center: center,
+                                providerID: provider.id,
+                                onOpenSettings: onOpenSettings
+                            )
+                        }
+                    }
+                }
+                .frame(height: contentHeight(count: visible.count))
+            }
+        }
+        .frame(width: 360, alignment: .leading)
+        .background(VisualEffectBackground(material: .popover))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 1)
+        )
+    }
+
+    /// 按供应商数量估算高度并封顶；内容超出时在面板内滚动
+    private func contentHeight(count: Int) -> CGFloat {
+        min(max(CGFloat(count) * 236, 150), 580)
     }
 }
 

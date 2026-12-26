@@ -77,6 +77,15 @@ final class QuotaCenter: ObservableObject {
         config.providers.filter { $0.showInBar }
     }
 
+    /// 合并布局下菜单栏显示的默认供应商：优先配置项，其次第一个已勾选供应商
+    var resolvedDefaultProviderID: UUID? {
+        let visible = visibleProviders
+        if let id = config.defaultProviderID, visible.contains(where: { $0.id == id }) {
+            return id
+        }
+        return visible.first?.id
+    }
+
     func provider(_ id: UUID) -> ProviderConfig? {
         config.providers.first { $0.id == id }
     }
@@ -105,7 +114,15 @@ final class QuotaCenter: ObservableObject {
         refreshingIDs.insert(id)
         defer { refreshingIDs.remove(id) }
 
+        let startedAt = Date()
         let result = await QuotaService.fetch(provider: provider)
+        // 手动刷新的请求可能很快返回；至少保留 0.7s 的加载动画，让用户能看到刷新反馈
+        if force {
+            let elapsed = Date().timeIntervalSince(startedAt)
+            if elapsed < 0.7 {
+                try? await Task.sleep(nanoseconds: UInt64((0.7 - elapsed) * 1_000_000_000))
+            }
+        }
 
         // 网络请求期间供应商可能被删除
         guard self.provider(id) != nil else { return }
@@ -195,6 +212,9 @@ final class QuotaCenter: ObservableObject {
 
     func deleteProvider(_ id: UUID) {
         config.providers.removeAll { $0.id == id }
+        if config.defaultProviderID == id {
+            config.defaultProviderID = config.providers.first(where: { $0.showInBar })?.id
+        }
         snapshots.removeValue(forKey: id)
         backoff.removeValue(forKey: id)
         lastManualRefresh.removeValue(forKey: id)
@@ -206,15 +226,42 @@ final class QuotaCenter: ObservableObject {
         guard let idx = config.providers.firstIndex(where: { $0.id == id }) else { return }
         guard config.providers[idx].showInBar != on else { return }
         config.providers[idx].showInBar = on
+        if !on, config.defaultProviderID == id {
+            config.defaultProviderID = config.providers.first(where: { $0.showInBar })?.id
+        } else if on, config.defaultProviderID == nil {
+            config.defaultProviderID = id
+        }
         persistConfig()
         if on {
             Task { await refresh(id, force: true) }
         }
     }
 
+    func setLayoutMode(_ mode: MenuBarLayout) {
+        guard config.layoutMode != mode else { return }
+        config.layoutMode = mode
+        if mode == .merged {
+            config.defaultProviderID = resolvedDefaultProviderID
+        }
+        persistConfig()
+    }
+
+    func setDefaultProvider(_ id: UUID?) {
+        guard let id, visibleProviders.contains(where: { $0.id == id }) else { return }
+        guard config.defaultProviderID != id else { return }
+        config.defaultProviderID = id
+        persistConfig()
+    }
+
     func setDisplayMode(_ mode: DisplayMode) {
         guard config.displayMode != mode else { return }
         config.displayMode = mode
+        persistConfig()
+    }
+
+    func setBarWindow(_ selection: BarWindowSelection) {
+        guard config.barWindow != selection else { return }
+        config.barWindow = selection
         persistConfig()
     }
 

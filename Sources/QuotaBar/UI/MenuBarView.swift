@@ -17,6 +17,7 @@ final class MenuBarView: NSView {
         let tone: Tone
         let dotColor: NSColor
         let emptyState: Bool
+        let showsChevron: Bool
     }
 
     private struct BarState {
@@ -64,13 +65,28 @@ final class MenuBarView: NSView {
         providers: [ProviderConfig],
         snapshots: [UUID: QuotaSnapshot],
         displayMode: DisplayMode,
+        barWindow: BarWindowSelection = .auto,
+        layoutMode: MenuBarLayout = .separate,
+        defaultProviderID: UUID? = nil,
         refreshingIDs: Set<UUID>,
         activeProviderID: UUID?
     ) -> CGFloat {
         self.activeProviderID = activeProviderID
 
         let h = NSStatusBar.system.thickness
-        let visible = providers.filter { $0.showInBar }
+        let allVisible = providers.filter { $0.showInBar }
+        let visible: [ProviderConfig]
+        if layoutMode == .merged {
+            if let id = defaultProviderID, let provider = allVisible.first(where: { $0.id == id }) {
+                visible = [provider]
+            } else if let first = allVisible.first {
+                visible = [first]
+            } else {
+                visible = []
+            }
+        } else {
+            visible = allVisible
+        }
         let inset: CGFloat = 6
         let paddingH: CGFloat = 7
         let dotSize: CGFloat = 6
@@ -98,7 +114,7 @@ final class MenuBarView: NSView {
             built.append(Chip(
                 id: nil, rect: rect, nameRect: nameRect, valueRect: .zero,
                 name: Self.emptyText, value: "", tone: .normal,
-                dotColor: .clear, emptyState: true
+                dotColor: .clear, emptyState: true, showsChevron: false
             ))
             x += chipW
         } else {
@@ -107,6 +123,7 @@ final class MenuBarView: NSView {
                     provider: provider,
                     snapshot: snapshots[provider.id],
                     displayMode: displayMode,
+                    barWindow: barWindow,
                     refreshing: refreshingIDs.contains(provider.id)
                 )
                 let nameSize = (provider.name as NSString).size(withAttributes: [.font: Self.nameFont])
@@ -114,7 +131,9 @@ final class MenuBarView: NSView {
                 let valueSize = (state.text as NSString).size(withAttributes: [.font: Self.valueFont])
                 let valueW = ceil(valueSize.width)
                 let hasValue = !state.text.isEmpty
-                let chipW = ceil(paddingH + dotSize + dotGap + nameW + (hasValue ? nameGap + valueW : 0) + paddingH)
+                let showsChevron = layoutMode == .merged
+                let chipW = ceil(paddingH + dotSize + dotGap + nameW + (hasValue ? nameGap + valueW : 0)
+                    + (showsChevron ? 9 : 0) + paddingH)
                 let rect = CGRect(x: x, y: 0, width: chipW, height: h)
                 let nameRect = CGRect(
                     x: rect.minX + paddingH + dotSize + dotGap,
@@ -131,7 +150,7 @@ final class MenuBarView: NSView {
                 built.append(Chip(
                     id: provider.id, rect: rect, nameRect: nameRect, valueRect: valueRect,
                     name: provider.name, value: state.text, tone: state.tone,
-                    dotColor: state.dotColor, emptyState: false
+                    dotColor: state.dotColor, emptyState: false, showsChevron: showsChevron
                 ))
                 x += chipW + chipGap
             }
@@ -143,7 +162,10 @@ final class MenuBarView: NSView {
         if let hoveredID, !visible.contains(where: { $0.id == hoveredID }) {
             self.hoveredID = nil
         }
-        setAccessibilityLabel(Self.accessibilitySummary(providers: visible, snapshots: snapshots, displayMode: displayMode))
+        setAccessibilityLabel(Self.accessibilitySummary(
+            providers: visible, snapshots: snapshots,
+            displayMode: displayMode, barWindow: barWindow
+        ))
         needsDisplay = true
         return width
     }
@@ -152,6 +174,7 @@ final class MenuBarView: NSView {
         provider: ProviderConfig,
         snapshot: QuotaSnapshot?,
         displayMode: DisplayMode,
+        barWindow: BarWindowSelection,
         refreshing: Bool
     ) -> BarState {
         guard provider.hasKey else {
@@ -163,10 +186,10 @@ final class MenuBarView: NSView {
         guard snap.ok else {
             return BarState(text: "—", tone: .muted, dotColor: .systemOrange)
         }
-        // 套餐类：取「已用比例最高」的窗口，避免只看 5 小时窗口而忽略快用完的本周/本月
-        if let worst = snap.worstWindow {
-            let used = worst.usedPercent
-            let shown = displayMode == .used ? used : worst.remainingPercent
+        // 套餐类：按设置选择 5 小时 / 周 / 月窗口；不存在所选窗口时回退到「最接近用尽」的窗口
+        if let window = snap.barWindow(barWindow) {
+            let used = window.usedPercent
+            let shown = displayMode == .used ? used : window.remainingPercent
             let tone: Tone = used >= 100 ? .danger : used >= 80 ? .warn : .normal
             var dot: NSColor = used >= 100 ? .systemRed : used >= 80 ? .systemOrange : .systemGreen
             if snap.stale { dot = .systemOrange }
@@ -186,7 +209,8 @@ final class MenuBarView: NSView {
     private static func accessibilitySummary(
         providers: [ProviderConfig],
         snapshots: [UUID: QuotaSnapshot],
-        displayMode: DisplayMode
+        displayMode: DisplayMode,
+        barWindow: BarWindowSelection
     ) -> String {
         guard !providers.isEmpty else { return "QuotaBar，点击打开设置" }
         let parts = providers.map { provider -> String in
@@ -194,6 +218,7 @@ final class MenuBarView: NSView {
                 provider: provider,
                 snapshot: snapshots[provider.id],
                 displayMode: displayMode,
+                barWindow: barWindow,
                 refreshing: false
             )
             return "\(provider.name) \(state.text)"
@@ -263,7 +288,26 @@ final class MenuBarView: NSView {
                 .foregroundColor: valueColor
             ]
             (chip.value as NSString).draw(in: chip.valueRect, withAttributes: valueAttrs)
+
+            if chip.showsChevron {
+                drawChevron(in: chip.rect, ctx: ctx)
+            }
         }
+    }
+
+    private func drawChevron(in rect: CGRect, ctx: CGContext) {
+        let x = rect.maxX - 14
+        let midY = rect.midY
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor.labelColor.withAlphaComponent(0.65).cgColor)
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.move(to: CGPoint(x: x, y: midY + 2.2))
+        ctx.addLine(to: CGPoint(x: x + 3.5, y: midY - 2.2))
+        ctx.addLine(to: CGPoint(x: x + 7, y: midY + 2.2))
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     private func drawEmptyIcon(in rect: CGRect, ctx: CGContext) {

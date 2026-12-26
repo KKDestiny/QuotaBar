@@ -12,6 +12,41 @@ struct SettingsView: View {
         Form {
             Section {
                 Picker(
+                    "菜单栏布局",
+                    selection: Binding(
+                        get: { center.config.layoutMode },
+                        set: { center.setLayoutMode($0) }
+                    )
+                ) {
+                    ForEach(MenuBarLayout.allCases) { layout in
+                        Text(layout.title).tag(layout)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                if center.config.layoutMode == .merged {
+                    if center.visibleProviders.isEmpty {
+                        Text("请先在下方勾选至少一个供应商，合并布局会在菜单栏显示默认供应商。")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Picker(
+                            "默认供应商",
+                            selection: Binding(
+                                get: { center.resolvedDefaultProviderID ?? center.visibleProviders[0].id },
+                                set: { center.setDefaultProvider($0) }
+                            )
+                        ) {
+                            ForEach(center.visibleProviders) { provider in
+                                Text(provider.name).tag(provider.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                }
+
+                Picker(
                     "菜单栏显示",
                     selection: Binding(
                         get: { center.config.displayMode },
@@ -24,7 +59,25 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                Text("套餐类供应商按「最接近用尽」的窗口显示百分比；按量计费供应商（如 DeepSeek）始终直接显示余额，不受此设置影响。")
+                Picker(
+                    "百分比窗口",
+                    selection: Binding(
+                        get: { center.config.barWindow },
+                        set: { center.setBarWindow($0) }
+                    )
+                ) {
+                    ForEach(BarWindowSelection.allCases) { selection in
+                        Text(selection.title).tag(selection)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Text("分开：菜单栏并排显示所有已勾选的供应商，悬停查看单个详情。合并：菜单栏只显示默认供应商，点击展开查看所有已勾选供应商的完整用量。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("「菜单栏显示」决定显示已用还是剩余；「百分比窗口」决定按 5 小时 / 周 / 月哪个额度计算（默认按最接近用尽的窗口）。按量计费供应商（如 DeepSeek）始终直接显示余额，不受这些设置影响；没有所选窗口的供应商会回退到最接近用尽的窗口。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -52,38 +105,6 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } header: {
                 Text("数据刷新")
-            }
-
-            Section {
-                StorageLocationRow(
-                    title: "数据目录",
-                    path: displayPath(AppPaths.supportDir),
-                    hint: "权限 0700；配置与用量缓存的存放目录"
-                ) {
-                    AppPaths.ensureDirectory()
-                    NSWorkspace.shared.open(AppPaths.supportDir)
-                }
-                StorageLocationRow(
-                    title: "配置文件 config.json",
-                    path: displayPath(AppPaths.configURL),
-                    hint: "供应商、API Key（明文，文件权限 0600）、显示方式、刷新间隔"
-                ) {
-                    openStorageFile(AppPaths.configURL)
-                }
-                StorageLocationRow(
-                    title: "用量缓存 cache.json",
-                    path: displayPath(AppPaths.cacheURL),
-                    hint: "最近一次用量快照（不含 API Key，文件权限 0600），用于启动时立即显示与失败兜底"
-                ) {
-                    openStorageFile(AppPaths.cacheURL)
-                }
-
-                Text("所有数据只保存在本机上述文件中，不上传，也不写入其它位置。点击任意一行即可打开。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                Text("数据存储")
             }
 
             Section {
@@ -146,7 +167,7 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text("勾选的供应商会显示在顶部菜单栏；取消勾选即隐藏。名称、API Key 与 API URL 全部只保存在本机。")
+                Text("勾选的供应商：分开布局下逐个显示在菜单栏；合并布局下会出现在展开面板中（默认供应商也需勾选）。名称、API Key 与 API URL 全部只保存在本机。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -177,6 +198,38 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("通用")
+            }
+
+            Section {
+                StorageLocationRow(
+                    title: "数据目录",
+                    path: displayPath(AppPaths.supportDir),
+                    hint: "权限 0700；配置与用量缓存的存放目录"
+                ) {
+                    AppPaths.ensureDirectory()
+                    NSWorkspace.shared.open(AppPaths.supportDir)
+                }
+                StorageLocationRow(
+                    title: "配置文件 config.json",
+                    path: displayPath(AppPaths.configURL),
+                    hint: "供应商、API Key（明文，文件权限 0600）、布局、显示方式、百分比窗口、刷新间隔"
+                ) {
+                    openStorageFile(AppPaths.configURL)
+                }
+                StorageLocationRow(
+                    title: "用量缓存 cache.json",
+                    path: displayPath(AppPaths.cacheURL),
+                    hint: "最近一次用量快照（不含 API Key，文件权限 0600），用于启动时立即显示与失败兜底"
+                ) {
+                    openStorageFile(AppPaths.cacheURL)
+                }
+
+                Text("所有数据只保存在本机上述文件中，不上传，也不写入其它位置。点击任意一行即可打开。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text("数据存储")
             }
         }
         .formStyle(.grouped)

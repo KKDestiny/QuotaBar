@@ -41,7 +41,8 @@ enum PreviewRunner {
             name: "智谱", adapter: .zhipu,
             apiKey: "demo-zhipu-preview-key-0004", baseURL: "https://open.bigmodel.cn/api/paas/v4"
         )
-        let config = AppConfig(providers: [minimax, deepseek, opencode, zhipu], displayMode: .used, refreshMinutes: 5)
+        let config = AppConfig(providers: [minimax, deepseek, opencode, zhipu], displayMode: .used,
+                               barWindow: .auto, refreshMinutes: 5)
 
         var snapshots: [UUID: QuotaSnapshot] = [:]
         snapshots[minimax.id] = QuotaSnapshot(
@@ -86,9 +87,23 @@ enum PreviewRunner {
 
         let center = QuotaCenter(previewConfig: config, previewSnapshots: snapshots)
 
-        saveBar(center: center, displayMode: .used, dark: true, to: directory, name: "statusbar-used-dark")
-        saveBar(center: center, displayMode: .used, dark: false, to: directory, name: "statusbar-used-light")
-        saveBar(center: center, displayMode: .remaining, dark: true, to: directory, name: "statusbar-remaining-dark")
+        saveBar(center: center, displayMode: .used, barWindow: .auto, dark: true, to: directory, name: "statusbar-used-dark")
+        saveBar(center: center, displayMode: .used, barWindow: .auto, dark: false, to: directory, name: "statusbar-used-light")
+        saveBar(center: center, displayMode: .remaining, barWindow: .auto, dark: true, to: directory, name: "statusbar-remaining-dark")
+        saveBar(center: center, displayMode: .used, barWindow: .fiveHour, dark: true, to: directory, name: "statusbar-5h-dark")
+        saveBar(center: center, displayMode: .used, barWindow: .weekly, dark: true, to: directory, name: "statusbar-weekly-dark")
+        saveBar(center: center, displayMode: .used, barWindow: .monthly, dark: true, to: directory, name: "statusbar-monthly-dark")
+
+        let mergedConfig = AppConfig(providers: [minimax, deepseek, opencode, zhipu],
+                                     layoutMode: .merged, defaultProviderID: deepseek.id,
+                                     displayMode: .used, barWindow: .auto, refreshMinutes: 5)
+        let mergedCenter = QuotaCenter(previewConfig: mergedConfig, previewSnapshots: snapshots)
+        saveBar(center: mergedCenter, displayMode: .used, barWindow: .auto,
+                layoutMode: .merged, defaultProviderID: deepseek.id,
+                dark: true, to: directory, name: "statusbar-merged-dark")
+        saveBar(center: mergedCenter, displayMode: .used, barWindow: .auto,
+                layoutMode: .merged, defaultProviderID: deepseek.id,
+                dark: false, to: directory, name: "statusbar-merged-light")
 
         saveDetail(center: center, provider: minimax, dark: true, to: directory, name: "detail-minimax-dark")
         saveDetail(center: center, provider: minimax, dark: false, to: directory, name: "detail-minimax-light")
@@ -96,20 +111,29 @@ enum PreviewRunner {
         saveDetail(center: center, provider: opencode, dark: true, to: directory, name: "detail-opencode-dark")
         saveDetail(center: center, provider: zhipu, dark: true, to: directory, name: "detail-zhipu-dark")
 
-        saveView(SettingsView(center: center), size: CGSize(width: 640, height: 700), dark: true, to: directory, name: "settings-dark")
-        saveView(SettingsView(center: center), size: CGSize(width: 640, height: 700), dark: false, to: directory, name: "settings-light")
-        saveView(AboutView(version: "1.0.0"), size: AboutView.size, dark: true, to: directory, name: "about-dark")
-        saveView(AboutView(version: "1.0.0"), size: AboutView.size, dark: false, to: directory, name: "about-light")
+        saveMergedPanel(center: center, dark: true, to: directory, name: "merged-panel-dark")
+        saveMergedPanel(center: center, dark: false, to: directory, name: "merged-panel-light")
+
+        saveView(SettingsView(center: center), size: CGSize(width: 640, height: 760), dark: true, to: directory, name: "settings-dark")
+        saveView(SettingsView(center: center), size: CGSize(width: 640, height: 760), dark: false, to: directory, name: "settings-light")
+        saveView(SettingsView(center: mergedCenter), size: CGSize(width: 640, height: 760), dark: true, to: directory, name: "settings-merged-dark")
+        saveView(AboutView(version: "1.0.1"), size: AboutView.size, dark: true, to: directory, name: "about-dark")
+        saveView(AboutView(version: "1.0.1"), size: AboutView.size, dark: false, to: directory, name: "about-light")
     }
 
     @MainActor
-    private static func saveBar(center: QuotaCenter, displayMode: DisplayMode, dark: Bool, to directory: String, name: String) {
+    private static func saveBar(center: QuotaCenter, displayMode: DisplayMode, barWindow: BarWindowSelection,
+                                layoutMode: MenuBarLayout = .separate, defaultProviderID: UUID? = nil,
+                                dark: Bool, to directory: String, name: String) {
         let height = NSStatusBar.system.thickness
         let view = MenuBarView(frame: NSRect(x: 0, y: 0, width: 600, height: height))
         let width = view.update(
             providers: center.config.providers,
             snapshots: center.snapshots,
             displayMode: displayMode,
+            barWindow: barWindow,
+            layoutMode: layoutMode,
+            defaultProviderID: defaultProviderID,
             refreshingIDs: [],
             activeProviderID: nil
         )
@@ -144,6 +168,38 @@ enum PreviewRunner {
         host.frame = NSRect(x: 0, y: 0, width: 340, height: 10)
         host.layoutSubtreeIfNeeded()
         let size = NSSize(width: 340, height: max(80, ceil(host.fittingSize.height)))
+        host.frame = NSRect(origin: .zero, size: size)
+
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.isOpaque = true
+        window.backgroundColor = dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.92, alpha: 1)
+        window.hasShadow = false
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        window.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        let target = host.superview ?? host
+        if let rep = target.bitmapImageRepForCachingDisplay(in: target.bounds) {
+            target.cacheDisplay(in: target.bounds, to: rep)
+            write(rep, to: directory, name: name)
+        }
+        window.orderOut(nil)
+        window.close()
+    }
+
+    @MainActor
+    private static func saveMergedPanel(center: QuotaCenter, dark: Bool, to directory: String, name: String) {
+        let host = NSHostingView(rootView: MergedProviderPanelView(center: center))
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame = NSRect(x: 0, y: 0, width: 360, height: 10)
+        host.layoutSubtreeIfNeeded()
+        let size = NSSize(width: 360, height: max(80, ceil(host.fittingSize.height)))
         host.frame = NSRect(origin: .zero, size: size)
 
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
