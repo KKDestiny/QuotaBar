@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var dropAfter = false
     @State private var justMovedProviderID: UUID?
     @State private var dragWatcher = DragWatcher()
+    @State private var importSelection: ImportSelectionRequest?
 
     var body: some View {
         Form {
@@ -185,7 +186,7 @@ struct SettingsView: View {
                         Menu {
                             ForEach(availableImportSources) { source in
                                 Button("从 \(source.name) 导入") {
-                                    importFrom(source)
+                                    requestImport(from: source)
                                 }
                             }
                         } label: {
@@ -278,6 +279,17 @@ struct SettingsView: View {
         .sheet(item: $editorTarget) { target in
             ProviderEditorView(center: center, target: target)
         }
+        .sheet(item: $importSelection) { request in
+            ImportSelectionView(center: center, source: request.source, candidates: request.candidates) { added in
+                if added > 0 {
+                    importNoticeIsError = false
+                    importNotice = "已从 \(request.source.name) 导入 \(added) 个供应商（同类型默认勾选一个，可在上方调整）。"
+                } else {
+                    importNoticeIsError = true
+                    importNotice = "所选供应商都已存在，无需重复导入。"
+                }
+            }
+        }
         .alert(
             "删除供应商？",
             isPresented: Binding(
@@ -339,18 +351,14 @@ struct SettingsView: View {
         dropAfter = false
     }
 
-    private func importFrom(_ source: ImportSource) {
-        let outcome = center.importProviders(from: source)
-        if outcome.added > 0 {
-            importNoticeIsError = false
-            importNotice = "已从 \(source.name) 导入 \(outcome.added) 个供应商（同类型默认勾选一个，可在上方调整）。"
-        } else if outcome.candidates == 0 {
+    private func requestImport(from source: ImportSource) {
+        let candidates = ClientImporter.providers(for: source)
+        guard !candidates.isEmpty else {
             importNoticeIsError = true
             importNotice = "\(source.name) 中没有找到可导入的受支持供应商（DeepSeek / MiniMax / 智谱 / OpenCode）。"
-        } else {
-            importNoticeIsError = false
-            importNotice = "\(source.name) 中可导入的供应商都已存在，无需重复导入。"
+            return
         }
+        importSelection = ImportSelectionRequest(source: source, candidates: candidates)
     }
 }
 
@@ -674,6 +682,186 @@ final class DragWatcher {
 
     deinit {
         timer?.invalidate()
+    }
+}
+
+struct ImportSelectionRequest: Identifiable {
+    let id = UUID()
+    let source: ImportSource
+    let candidates: [ProviderConfig]
+}
+
+/// 导入供应商时的选择列表：只导入用户勾选的条目，已存在的置灰不可选
+struct ImportSelectionView: View {
+    @ObservedObject var center: QuotaCenter
+    let source: ImportSource
+    let candidates: [ProviderConfig]
+    let onImported: (Int) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedIDs: Set<UUID> = []
+
+    private var existingSignatures: Set<String> {
+        Set(center.config.providers.map { "\($0.adapter.rawValue)|\($0.apiKey)" })
+    }
+
+    private func isExisting(_ provider: ProviderConfig) -> Bool {
+        existingSignatures.contains("\(provider.adapter.rawValue)|\(provider.apiKey)")
+    }
+
+    private var selectableIDs: [UUID] {
+        candidates.filter { !isExisting($0) }.map(\.id)
+    }
+
+    private var allSelected: Bool {
+        !selectableIDs.isEmpty && selectableIDs.allSatisfy { selectedIDs.contains($0) }
+    }
+
+    private func toggleSelection(_ provider: ProviderConfig) {
+        if selectedIDs.contains(provider.id) {
+            selectedIDs.remove(provider.id)
+        } else {
+            selectedIDs.insert(provider.id)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("从 \(source.name) 导入")
+                    .font(.system(size: 15, weight: .semibold))
+                Text("勾选要导入的供应商（已存在的会自动跳过，仅导入所选条目）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            Divider()
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(candidates) { provider in
+                        ImportCandidateRow(
+                            provider: provider,
+                            existing: isExisting(provider),
+                            isSelected: selectedIDs.contains(provider.id)
+                        ) {
+                            toggleSelection(provider)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+            .frame(height: min(max(CGFloat(candidates.count) * 46 + 16, 90), 300))
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Button(allSelected ? "取消全选" : "全选可导入项") {
+                    if allSelected {
+                        selectedIDs.removeAll()
+                    } else {
+                        selectedIDs = Set(selectableIDs)
+                    }
+                }
+                .controlSize(.small)
+                .disabled(selectableIDs.isEmpty)
+
+                Spacer()
+
+                Button("取消") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("导入所选\(selectedIDs.isEmpty ? "" : "（\(selectedIDs.count)）")") {
+                    let selected = candidates.filter { selectedIDs.contains($0.id) }
+                    let outcome = center.importProviders(selected)
+                    onImported(outcome.added)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(selectedIDs.isEmpty)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 520)
+    }
+}
+
+private struct ImportCandidateRow: View {
+    let provider: ProviderConfig
+    let existing: Bool
+    let isSelected: Bool
+    let onToggle: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(alignment: .center, spacing: 10) {
+                Toggle("", isOn: .constant(isSelected))
+                    .labelsHidden()
+                    .toggleStyle(.checkbox)
+                    .allowsHitTesting(false)
+
+                Circle()
+                    .fill(existing ? Color.secondary.opacity(0.35) : (isSelected ? Color.accentColor : Color.secondary.opacity(0.6)))
+                    .frame(width: 8, height: 8)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(provider.name)
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                        if existing {
+                            Text("已存在")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Text(provider.adapter.displayName)
+                        Text(provider.maskedKey)
+                        Text(provider.resolvedBaseURL)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(rowBackground)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(existing)
+        .opacity(existing ? 0.55 : 1)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: isSelected)
+        .animation(.easeOut(duration: 0.1), value: hovering)
+        .help(existing ? "该供应商已在列表中" : (isSelected ? "点击取消选择" : "点击选择"))
+    }
+
+    private var rowBackground: Color {
+        if isSelected { return Color.accentColor.opacity(0.13) }
+        if hovering && !existing { return Color.primary.opacity(0.06) }
+        return Color.clear
     }
 }
 

@@ -54,7 +54,7 @@ macOS 顶部菜单栏 AI 用量小组件（原生 Swift / AppKit + SwiftUI，mac
   - **WorkBuddy**：`~/.workbuddy/models.json`
   - **Claude Code**：`~/.claude/settings.json` / `settings.local.json` 的 `ANTHROPIC_*` 环境变量
   - **MiniMax Agent**：`~/.minimax/config.yaml` 的 `custom_provider`
-  - 同类型默认只勾选第一个，其余可在列表里手动勾选；已存在的供应商（按类型 + Key 判断）不会重复添加
+  - 选择来源后会弹出供应商列表，**只导入用户勾选的条目**；已存在的供应商（按类型 + Key 判断）置灰显示「已存在」不可重复勾选；同类型默认只勾选第一个显示在菜单栏，其余可在列表里手动勾选
   - 不会显示读不到 Key 的客户端；例如 **TRAE** 的自定义模型 Key 由 TRAE 服务端加密保存（本地 `state.vscdb` 里只有密文），本机无法解密，因此不提供 TRAE 导入入口
 - 开机自动启动（`SMAppService`）
 

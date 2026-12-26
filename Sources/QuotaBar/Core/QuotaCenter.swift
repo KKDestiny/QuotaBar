@@ -313,10 +313,9 @@ final class QuotaCenter: ObservableObject {
 
     // MARK: - 从其它客户端导入
 
-    /// 从指定客户端配置导入供应商；同一供应商（adapter + API Key）不会重复添加。
+    /// 导入用户在列表里勾选的供应商；同一供应商（adapter + API Key）不会重复添加。
     @discardableResult
-    func importProviders(from source: ImportSource) -> ImportOutcome {
-        let candidates = ClientImporter.providers(for: source)
+    func importProviders(_ candidates: [ProviderConfig]) -> ImportOutcome {
         var existing = Set(config.providers.map { "\($0.adapter.rawValue)|\($0.apiKey)" })
         var added = 0
         for var provider in candidates {
