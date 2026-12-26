@@ -119,12 +119,6 @@ swift Scripts/make-icon.swift             # 重新生成图标 → Resources/App
 - **TRAE** 自定义模型的 API Key 由 TRAE 服务端加密保存，本地无法读取，因此不提供 TRAE 导入入口
 - 启动时若有缓存快照会先显示旧值，再按刷新间隔更新
 
-## 发布流程（维护者）
-
-发布新版本按固定顺序执行：**先替换本机 `/Applications/QuotaBar.app` → 提交并 push 代码 → 在 GitHub 发布新版本（tag + Release + zip 附件 + SHA256）**。
-
-完整步骤与命令见 [Docs/RELEASE.md](Docs/RELEASE.md)。
-
 ## License
 
 [MIT](LICENSE)
