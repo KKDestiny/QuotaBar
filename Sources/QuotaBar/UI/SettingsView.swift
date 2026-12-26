@@ -1,0 +1,517 @@
+import AppKit
+import SwiftUI
+
+struct SettingsView: View {
+    @ObservedObject var center: QuotaCenter
+    @State private var editorTarget: ProviderEditorTarget?
+    @State private var pendingDelete: ProviderConfig?
+    @State private var importNotice: String?
+    @State private var importNoticeIsError = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(
+                    "菜单栏显示",
+                    selection: Binding(
+                        get: { center.config.displayMode },
+                        set: { center.setDisplayMode($0) }
+                    )
+                ) {
+                    ForEach(DisplayMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                Text("套餐类供应商按「最接近用尽」的窗口显示百分比；按量计费供应商（如 DeepSeek）始终直接显示余额，不受此设置影响。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text("显示方式")
+            }
+
+            Section {
+                Picker(
+                    "自动刷新",
+                    selection: Binding(
+                        get: { center.config.refreshMinutes },
+                        set: { center.setRefreshMinutes($0) }
+                    )
+                ) {
+                    ForEach(AppConfig.refreshOptions, id: \.self) { minutes in
+                        Text(minutes >= 60 ? "\(minutes / 60) 小时" : "\(minutes) 分钟").tag(minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Text("仅在菜单栏中显示的供应商会定时刷新；请求失败后保留上次成功数据并自动退避（10 分钟起）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text("数据刷新")
+            }
+
+            Section {
+                StorageLocationRow(
+                    title: "数据目录",
+                    path: displayPath(AppPaths.supportDir),
+                    hint: "权限 0700；配置与用量缓存的存放目录"
+                ) {
+                    AppPaths.ensureDirectory()
+                    NSWorkspace.shared.open(AppPaths.supportDir)
+                }
+                StorageLocationRow(
+                    title: "配置文件 config.json",
+                    path: displayPath(AppPaths.configURL),
+                    hint: "供应商、API Key（明文，文件权限 0600）、显示方式、刷新间隔"
+                ) {
+                    openStorageFile(AppPaths.configURL)
+                }
+                StorageLocationRow(
+                    title: "用量缓存 cache.json",
+                    path: displayPath(AppPaths.cacheURL),
+                    hint: "最近一次用量快照（不含 API Key，文件权限 0600），用于启动时立即显示与失败兜底"
+                ) {
+                    openStorageFile(AppPaths.cacheURL)
+                }
+
+                Text("所有数据只保存在本机上述文件中，不上传，也不写入其它位置。点击任意一行即可打开。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text("数据存储")
+            }
+
+            Section {
+                if center.config.providers.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("还没有配置供应商")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("支持 DeepSeek（余额）、MiniMax、智谱 GLM Coding Plan、OpenCode Go。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                } else {
+                    ForEach(center.config.providers) { provider in
+                        ProviderRow(
+                            provider: provider,
+                            onToggle: { center.setShowInBar(provider.id, $0) },
+                            onEdit: { editorTarget = ProviderEditorTarget(existing: provider) },
+                            onDelete: { pendingDelete = provider }
+                        )
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Menu {
+                        ForEach(AdapterKind.allCases) { adapter in
+                            Button(adapter.displayName) {
+                                editorTarget = ProviderEditorTarget(adapter: adapter)
+                            }
+                        }
+                    } label: {
+                        Label("添加供应商", systemImage: "plus")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+
+                    if !availableImportSources.isEmpty {
+                        Menu {
+                            ForEach(availableImportSources) { source in
+                                Button("从 \(source.name) 导入") {
+                                    importFrom(source)
+                                }
+                            }
+                        } label: {
+                            Label("从客户端导入", systemImage: "square.and.arrow.down")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("从本机 ZCode / WorkBuddy / Claude Code / MiniMax Agent 的配置读取供应商与 API Key")
+                    }
+
+                    Spacer()
+                }
+                .padding(.top, 2)
+
+                if let importNotice {
+                    Text(importNotice)
+                        .font(.caption)
+                        .foregroundStyle(importNoticeIsError ? Color.red : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Text("勾选的供应商会显示在顶部菜单栏；取消勾选即隐藏。名称、API Key 与 API URL 全部只保存在本机。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text("供应商")
+            }
+
+            Section {
+                Toggle(
+                    "开机自动启动",
+                    isOn: Binding(
+                        get: { center.launchAtLogin },
+                        set: { center.setLaunchAtLogin($0) }
+                    )
+                )
+                if let error = center.launchAtLoginError {
+                    Text("设置失败：\(error)")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack {
+                    Text("版本")
+                    Spacer()
+                    Text(AppInfo.version)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("通用")
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minWidth: 580, minHeight: 520)
+        .sheet(item: $editorTarget) { target in
+            ProviderEditorView(center: center, target: target)
+        }
+        .alert(
+            "删除供应商？",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { provider in
+            Button("删除", role: .destructive) {
+                center.deleteProvider(provider.id)
+                pendingDelete = nil
+            }
+            Button("取消", role: .cancel) {
+                pendingDelete = nil
+            }
+        } message: { provider in
+            Text("将删除「\(provider.name)」及其本机保存的 API Key 与用量快照。")
+        }
+    }
+
+    private func displayPath(_ url: URL) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = url.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
+        return path
+    }
+
+    private func openStorageFile(_ url: URL) {
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.open(url)
+        } else {
+            AppPaths.ensureDirectory()
+            NSWorkspace.shared.open(AppPaths.supportDir)
+        }
+    }
+
+    private var availableImportSources: [ImportSource] {
+        ClientImporter.availableSources()
+    }
+
+    private func importFrom(_ source: ImportSource) {
+        let outcome = center.importProviders(from: source)
+        if outcome.added > 0 {
+            importNoticeIsError = false
+            importNotice = "已从 \(source.name) 导入 \(outcome.added) 个供应商（同类型默认勾选一个，可在上方调整）。"
+        } else if outcome.candidates == 0 {
+            importNoticeIsError = true
+            importNotice = "\(source.name) 中没有找到可导入的受支持供应商（DeepSeek / MiniMax / 智谱 / OpenCode）。"
+        } else {
+            importNoticeIsError = false
+            importNotice = "\(source.name) 中可导入的供应商都已存在，无需重复导入。"
+        }
+    }
+}
+
+private struct StorageLocationRow: View {
+    let title: String
+    let path: String
+    let hint: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                    Text(path)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11, weight: .medium))
+                    Text("打开")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(Color.accentColor)
+            }
+            .padding(.vertical, 5)
+            .padding(.horizontal, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(hovering ? 0.06 : 0))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("点击打开 \(path)")
+    }
+}
+
+private struct ProviderRow: View {
+    let provider: ProviderConfig
+    let onToggle: (Bool) -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Toggle("", isOn: Binding(get: { provider.showInBar }, set: onToggle))
+                .labelsHidden()
+                .toggleStyle(.checkbox)
+                .help(provider.showInBar ? "在菜单栏显示（点击隐藏）" : "在菜单栏隐藏（点击显示）")
+
+            Circle()
+                .fill(provider.showInBar ? Color.accentColor : Color.secondary.opacity(0.4))
+                .frame(width: 8, height: 8)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(provider.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(provider.adapter.displayName)
+                    if provider.hasKey {
+                        Text(provider.maskedKey)
+                    } else {
+                        Text("未配置 Key").foregroundStyle(.orange)
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button("编辑", action: onEdit)
+                .controlSize(.small)
+
+            Button(action: onDelete) {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("删除")
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct ProviderEditorTarget: Identifiable {
+    let id = UUID()
+    let existing: ProviderConfig?
+    let adapter: AdapterKind
+
+    init(adapter: AdapterKind) {
+        self.existing = nil
+        self.adapter = adapter
+    }
+
+    init(existing: ProviderConfig) {
+        self.existing = existing
+        self.adapter = existing.adapter
+    }
+}
+
+struct ProviderEditorView: View {
+    @ObservedObject var center: QuotaCenter
+    let target: ProviderEditorTarget
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var adapter: AdapterKind
+    @State private var lastAdapter: AdapterKind
+    @State private var name: String
+    @State private var apiKey: String
+    @State private var baseURL: String
+    @State private var showInBar: Bool
+    @State private var revealKey = false
+    @State private var validationError: String?
+
+    init(center: QuotaCenter, target: ProviderEditorTarget) {
+        self.center = center
+        self.target = target
+        if let existing = target.existing {
+            _adapter = State(initialValue: existing.adapter)
+            _lastAdapter = State(initialValue: existing.adapter)
+            _name = State(initialValue: existing.name)
+            _apiKey = State(initialValue: existing.apiKey)
+            _baseURL = State(initialValue: existing.baseURL)
+            _showInBar = State(initialValue: existing.showInBar)
+        } else {
+            _adapter = State(initialValue: target.adapter)
+            _lastAdapter = State(initialValue: target.adapter)
+            _name = State(initialValue: target.adapter.defaultName)
+            _apiKey = State(initialValue: "")
+            _baseURL = State(initialValue: target.adapter.defaultBaseURL)
+            _showInBar = State(initialValue: true)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(target.existing == nil ? "添加供应商" : "编辑供应商")
+                .font(.system(size: 15, weight: .semibold))
+
+            field("类型") {
+                Picker("", selection: $adapter) {
+                    ForEach(AdapterKind.allCases) { kind in
+                        Text(kind.displayName).tag(kind)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 220, alignment: .leading)
+            }
+
+            field("显示名称") {
+                TextField("例如 MiniMax", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                Text("显示在菜单栏与信息框中，建议保持简短。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            field("API Key") {
+                HStack(spacing: 6) {
+                    if revealKey {
+                        TextField("sk-...", text: $apiKey)
+                            .textFieldStyle(.roundedBorder)
+                    } else {
+                        SecureField("sk-...", text: $apiKey)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    Button {
+                        revealKey.toggle()
+                    } label: {
+                        Image(systemName: revealKey ? "eye.slash" : "eye")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(revealKey ? "隐藏 API Key" : "显示完整 API Key")
+                }
+                Text(adapter.keyHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            field("API URL") {
+                TextField(adapter.defaultBaseURL, text: $baseURL)
+                    .textFieldStyle(.roundedBorder)
+                Text(adapter.baseURLHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Toggle("在菜单栏显示", isOn: $showInBar)
+
+            Text(adapter.endpointHint)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+
+            if let validationError {
+                Text(validationError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("保存") { save() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(.top, 2)
+        }
+        .padding(22)
+        .frame(width: 480)
+        .onChange(of: adapter) { newValue in
+            let old = lastAdapter
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedName.isEmpty || trimmedName == old.defaultName {
+                name = newValue.defaultName
+            }
+            let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedBase.isEmpty || trimmedBase == old.defaultBaseURL {
+                baseURL = newValue.defaultBaseURL
+            }
+            lastAdapter = newValue
+            validationError = nil
+        }
+    }
+
+    @ViewBuilder
+    private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+            content()
+        }
+    }
+
+    private func save() {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            validationError = "请填写显示名称"
+            return
+        }
+        let provider = ProviderConfig(
+            id: target.existing?.id ?? UUID(),
+            name: trimmedName,
+            adapter: adapter,
+            apiKey: trimmedKey,
+            baseURL: trimmedBase.isEmpty ? adapter.defaultBaseURL : trimmedBase,
+            showInBar: showInBar
+        )
+        if target.existing == nil {
+            center.addProvider(provider)
+        } else {
+            center.updateProvider(provider)
+        }
+        dismiss()
+    }
+}
