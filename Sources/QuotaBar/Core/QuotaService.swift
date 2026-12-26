@@ -25,7 +25,7 @@ struct AdapterResult {
     }
 }
 
-/// 四个官方额度接口的适配器（移植自个人网站后台 quota-probe.service.ts）
+/// 四个厂商官方额度接口的适配器
 enum QuotaService {
     static func fetch(provider: ProviderConfig) async -> AdapterResult {
         let key = provider.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)

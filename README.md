@@ -2,9 +2,7 @@
 
 macOS 顶部菜单栏 AI 用量小组件（原生 Swift / AppKit + SwiftUI，macOS 13+）。
 
-数据口径与接口移植自个人网站后台「看板 → AI 用量查询」组件
-（`personal-website/server/src/services/quota-probe.service.ts` 与
-`web/src/pages/Admin/Overview/QuotaWidget.jsx`），只在本机读取配置、请求各厂商官方额度接口，不经任何中转服务器。
+通过 DeepSeek / MiniMax / 智谱 GLM Coding Plan / OpenCode Go 的官方额度接口查询用量与余额；只在本机读取配置、直连官方接口，不经过任何中转服务器。
 
 ![菜单栏](Docs/screenshots/preview-statusbar.png)
 

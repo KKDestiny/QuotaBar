@@ -1,6 +1,6 @@
 import Foundation
 
-/// 支持的额度查询类型（与个人网站后台「AI 用量查询」的四个适配器保持一致）
+/// 支持的额度查询类型
 enum AdapterKind: String, Codable, CaseIterable, Identifiable {
     case deepseek
     case minimax
