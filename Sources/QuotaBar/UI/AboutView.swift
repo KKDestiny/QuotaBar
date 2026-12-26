@@ -3,12 +3,13 @@ import SwiftUI
 
 /// 「关于」页面：应用名称、版本、开发者、个人网站、支持供应商与 MIT 协议。
 struct AboutView: View {
-    static let size = CGSize(width: 420, height: 384)
+    static let size = CGSize(width: 420, height: 410)
 
     let version: String
 
     private static let developer = "林晓州"
     private static let websiteURL = URL(string: "https://linxiaozhou.com")!
+    private static let repoURL = URL(string: "https://github.com/KKDestiny/QuotaBar")!
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,6 +23,9 @@ struct AboutView: View {
                 }
                 row(label: "个人网站") {
                     link("https://linxiaozhou.com", to: Self.websiteURL)
+                }
+                row(label: "开源仓库") {
+                    link("https://github.com/KKDestiny/QuotaBar", to: Self.repoURL)
                 }
                 row(label: "支持供应商") {
                     Text("DeepSeek · MiniMax · 智谱 · OpenCode")

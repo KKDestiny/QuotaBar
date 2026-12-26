@@ -237,6 +237,23 @@ final class QuotaCenter: ObservableObject {
         }
     }
 
+    /// 拖拽排序：把 id 移到 targetID 的前面 / 后面（菜单栏、合并面板与设置页列表同步生效）
+    func moveProvider(_ id: UUID, to targetID: UUID, after: Bool) {
+        guard id != targetID,
+              let from = config.providers.firstIndex(where: { $0.id == id }),
+              let targetIndex = config.providers.firstIndex(where: { $0.id == targetID }) else { return }
+        var providers = config.providers
+        let item = providers.remove(at: from)
+        var insertIndex = from < targetIndex ? targetIndex - 1 : targetIndex
+        if after { insertIndex += 1 }
+        insertIndex = max(0, min(providers.count, insertIndex))
+        guard insertIndex != from else { return }
+        providers.insert(item, at: insertIndex)
+        guard providers.map(\.id) != config.providers.map(\.id) else { return }
+        config.providers = providers
+        persistConfig()
+    }
+
     func setLayoutMode(_ mode: MenuBarLayout) {
         guard config.layoutMode != mode else { return }
         config.layoutMode = mode

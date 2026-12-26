@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @ObservedObject var center: QuotaCenter
@@ -7,6 +8,11 @@ struct SettingsView: View {
     @State private var pendingDelete: ProviderConfig?
     @State private var importNotice: String?
     @State private var importNoticeIsError = false
+    @State private var draggingProviderID: UUID?
+    @State private var dropTargetID: UUID?
+    @State private var dropAfter = false
+    @State private var justMovedProviderID: UUID?
+    @State private var dragWatcher = DragWatcher()
 
     var body: some View {
         Form {
@@ -119,12 +125,46 @@ struct SettingsView: View {
                     .padding(.vertical, 4)
                 } else {
                     ForEach(center.config.providers) { provider in
+                        let isDragging = draggingProviderID == provider.id
+                        let dropEdge: ProviderRow.DropEdge? = (dropTargetID == provider.id && !isDragging)
+                            ? (dropAfter ? .bottom : .top) : nil
                         ProviderRow(
                             provider: provider,
+                            isDragging: isDragging,
+                            isHighlighted: justMovedProviderID == provider.id,
+                            dropEdge: dropEdge,
                             onToggle: { center.setShowInBar(provider.id, $0) },
                             onEdit: { editorTarget = ProviderEditorTarget(existing: provider) },
                             onDelete: { pendingDelete = provider }
                         )
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                        .onDrag {
+                            beginDrag(provider.id)
+                            return NSItemProvider(object: provider.id.uuidString as NSString)
+                        } preview: {
+                            ProviderDragPreview(provider: provider)
+                        }
+                        .onDrop(of: [UTType.text], delegate: ProviderDropDelegate(
+                            targetID: provider.id,
+                            draggingID: $draggingProviderID,
+                            dropTargetID: $dropTargetID,
+                            dropAfter: $dropAfter,
+                            rowHeight: 44,
+                            onDrop: { dragged, target, after in
+                                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                    center.moveProvider(dragged, to: target, after: after)
+                                }
+                                justMovedProviderID = dragged
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                                    if justMovedProviderID == dragged {
+                                        justMovedProviderID = nil
+                                    }
+                                }
+                                endDrag()
+                            }
+                        ))
+                        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: center.config.providers.map(\.id))
                     }
                 }
 
@@ -167,7 +207,7 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text("勾选的供应商：分开布局下逐个显示在菜单栏；合并布局下会出现在展开面板中（默认供应商也需勾选）。名称、API Key 与 API URL 全部只保存在本机。")
+                Text("勾选的供应商：分开布局下逐个显示在菜单栏；合并布局下会出现在展开面板中（默认供应商也需勾选）。按住拖动供应商行可调整顺序（拖动时显示浮起预览与蓝色落点线）。名称、API Key 与 API URL 全部只保存在本机。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -234,6 +274,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 580, minHeight: 520)
+        .onDisappear { endDrag() }
         .sheet(item: $editorTarget) { target in
             ProviderEditorView(center: center, target: target)
         }
@@ -276,6 +317,26 @@ struct SettingsView: View {
 
     private var availableImportSources: [ImportSource] {
         ClientImporter.availableSources()
+    }
+
+    private func beginDrag(_ id: UUID) {
+        draggingProviderID = id
+        dropTargetID = nil
+        dropAfter = false
+        // 兜底：拖到列表外松手时 onDrop 不会被调用，鼠标松开后自动清理拖拽状态
+        dragWatcher.start { [draggingProviderID] in
+            // 仅当仍是同一次拖拽时清理
+            if self.draggingProviderID == draggingProviderID {
+                self.endDrag()
+            }
+        }
+    }
+
+    private func endDrag() {
+        dragWatcher.stop()
+        draggingProviderID = nil
+        dropTargetID = nil
+        dropAfter = false
     }
 
     private func importFrom(_ source: ImportSource) {
@@ -341,10 +402,22 @@ private struct StorageLocationRow: View {
 }
 
 private struct ProviderRow: View {
+    enum DropEdge: Equatable {
+        case top
+        case bottom
+    }
+
     let provider: ProviderConfig
+    var isDragging = false
+    var isHighlighted = false
+    var dropEdge: DropEdge?
     let onToggle: (Bool) -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
+
+    @State private var hoveringHandle = false
+    @State private var hoveringEdit = false
+    @State private var hoveringDelete = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -376,17 +449,231 @@ private struct ProviderRow: View {
 
             Spacer(minLength: 8)
 
-            Button("编辑", action: onEdit)
-                .controlSize(.small)
+            HStack(spacing: 6) {
+                // 拖拽抓手
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(handleForeground)
+                    .frame(width: 32, height: 32)
+                    .background(actionBackground(hovering: hoveringHandle))
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .onHover { inside in
+                        guard hoveringHandle != inside else { return }
+                        hoveringHandle = inside
+                        if inside {
+                            NSCursor.openHand.push()
+                        } else {
+                            NSCursor.pop()
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.12), value: hoveringHandle)
+                    .help("按住拖动调整顺序")
 
-            Button(action: onDelete) {
-                Image(systemName: "trash")
+                // 编辑按钮
+                Button(action: onEdit) {
+                    Text("编辑")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(hoveringEdit ? Color.primary : Color.secondary)
+                        .frame(height: 32)
+                        .padding(.horizontal, 10)
+                        .background(actionBackground(hovering: hoveringEdit))
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .animation(.easeOut(duration: 0.12), value: hoveringEdit)
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringEdit = $0 }
+                .help("编辑供应商")
+
+                // 删除按钮
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(hoveringDelete ? Color.primary : Color.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(actionBackground(hovering: hoveringDelete))
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .animation(.easeOut(duration: 0.12), value: hoveringDelete)
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringDelete = $0 }
+                .help("删除")
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .help("删除")
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 4)
+        .frame(height: 44)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(rowBackground)
+                .animation(.easeOut(duration: 0.25), value: isHighlighted)
+        )
+        .overlay {
+            if isDragging {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.5), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+            }
+        }
+        .opacity(isDragging ? 0.42 : 1)
+        .animation(.easeInOut(duration: 0.14), value: isDragging)
+        .animation(.easeInOut(duration: 0.12), value: dropEdge)
+        .overlay(alignment: .top) {
+            if dropEdge == .top {
+                dropLine.offset(y: -1.5)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if dropEdge == .bottom {
+                dropLine.offset(y: 1.5)
+            }
+        }
+    }
+
+    private func actionBackground(hovering: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(hovering ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.05))
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+
+    private var handleForeground: Color {
+        if isDragging { return Color.accentColor }
+        return hoveringHandle ? Color.primary : Color.secondary
+    }
+
+    private var rowBackground: Color {
+        if isDragging { return Color.accentColor.opacity(0.09) }
+        if isHighlighted { return Color.accentColor.opacity(0.17) }
+        return Color.clear
+    }
+
+    private var dropLine: some View {
+        HStack(spacing: 0) {
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: 6, height: 6)
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(maxWidth: .infinity)
+                .frame(height: 3)
+        }
+        .padding(.horizontal, 4)
+        .shadow(color: Color.accentColor.opacity(0.4), radius: 2, x: 0, y: 0)
+        .transition(.opacity)
+    }
+}
+
+/// 拖拽时跟随鼠标的浮起预览
+private struct ProviderDragPreview: View {
+    let provider: ProviderConfig
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(provider.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                Text(provider.adapter.displayName)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 14)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .frame(width: 250, height: 42, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.2)
+        )
+        .shadow(color: Color.black.opacity(0.28), radius: 12, x: 0, y: 6)
+    }
+}
+
+private struct ProviderDropDelegate: DropDelegate {
+    let targetID: UUID
+    @Binding var draggingID: UUID?
+    @Binding var dropTargetID: UUID?
+    @Binding var dropAfter: Bool
+    let rowHeight: CGFloat
+    let onDrop: (UUID, UUID, Bool) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool {
+        guard let draggingID else { return false }
+        return draggingID != targetID
+    }
+
+    func dropEntered(info: DropInfo) {
+        updateDropPosition(info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard let draggingID, draggingID != targetID else {
+            return DropProposal(operation: .forbidden)
+        }
+        updateDropPosition(info)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTargetID == targetID {
+            dropTargetID = nil
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let draggingID, draggingID != targetID else { return false }
+        let after = info.location.y > rowHeight / 2
+        onDrop(draggingID, targetID, after)
+        return true
+    }
+
+    private func updateDropPosition(_ info: DropInfo) {
+        guard let draggingID, draggingID != targetID else { return }
+        dropTargetID = targetID
+        dropAfter = info.location.y > rowHeight / 2
+    }
+}
+
+/// 轮询鼠标按键状态：用于拖拽取消 / 拖出列表松手时清理视觉状态（onDrop 不会被调用）
+final class DragWatcher {
+    private var timer: Timer?
+
+    func start(onRelease: @escaping () -> Void) {
+        stop()
+        var releasedAt: Date?
+        let timer = Timer(timeInterval: 0.08, repeats: true) { t in
+            DispatchQueue.main.async {
+                if NSEvent.pressedMouseButtons == 0 {
+                    if releasedAt == nil {
+                        releasedAt = Date()
+                    } else if let releasedAt, Date().timeIntervalSince(releasedAt) > 0.35 {
+                        t.invalidate()
+                        onRelease()
+                    }
+                } else {
+                    releasedAt = nil
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    deinit {
+        timer?.invalidate()
     }
 }
 
