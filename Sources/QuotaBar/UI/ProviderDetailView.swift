@@ -950,7 +950,7 @@ private struct OpenCodeTrendChart: View {
             context.stroke(ring, with: .color(forecastColor), style: StrokeStyle(lineWidth: 1.7))
         }
 
-        // 当前累计点高亮
+        // 当前累计点高亮与数值标签
         if let currentPoint = analysis.actual.last {
             let center = CGPoint(x: x(currentPoint.date), y: y(currentPoint.percent))
             let halo = Path(ellipseIn: CGRect(x: center.x - 5.8, y: center.y - 5.8, width: 11.6, height: 11.6))
@@ -959,6 +959,13 @@ private struct OpenCodeTrendChart: View {
             context.fill(outer, with: .color(actualColor))
             let inner = Path(ellipseIn: CGRect(x: center.x - 1.7, y: center.y - 1.7, width: 3.4, height: 3.4))
             context.fill(inner, with: .color(Color(nsColor: .windowBackgroundColor)))
+
+            let currentLabel = Text("\(Int(currentPoint.percent.rounded()))%")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(actualColor)
+            let labelX = max(plot.minX + 20, center.x - 5)
+            let labelY = max(plot.minY + 10, center.y - 7)
+            context.draw(currentLabel, at: CGPoint(x: labelX, y: labelY), anchor: .bottomTrailing)
         }
 
         // 悬停竖线 + 对应点
