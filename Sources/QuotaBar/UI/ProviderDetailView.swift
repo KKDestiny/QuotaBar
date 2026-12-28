@@ -1,6 +1,18 @@
 import AppKit
 import SwiftUI
 
+/// 统一的面板分隔线：比系统分割线更轻，并按内容边距缩进
+private struct PanelDivider: View {
+    var inset: CGFloat = 16
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor).opacity(0.32))
+            .frame(height: 1)
+            .padding(.horizontal, inset)
+    }
+}
+
 struct VisualEffectBackground: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .popover
 
@@ -79,9 +91,9 @@ struct ProviderDetailContent: View {
         VStack(alignment: .leading, spacing: 0) {
             if let provider = center.provider(providerID) {
                 header(provider: provider)
-                divider
+                PanelDivider(inset: 16)
                 content(provider: provider)
-                divider
+                PanelDivider(inset: 16)
                 footer(provider: provider)
             } else {
                 Text("供应商已被删除")
@@ -97,22 +109,16 @@ struct ProviderDetailContent: View {
         }
     }
 
-    private var divider: some View {
-        Rectangle()
-            .fill(Color(nsColor: .separatorColor).opacity(0.45))
-            .frame(height: 1)
-    }
-
     // MARK: - 头部
 
     private func header(provider: ProviderConfig) -> some View {
         let snap = center.snapshots[provider.id]
         let refreshing = center.refreshingIDs.contains(provider.id)
-        return HStack(alignment: .center, spacing: 8) {
+        return HStack(alignment: .center, spacing: 9) {
             Circle()
                 .fill(statusColor(provider: provider, snapshot: snap))
                 .frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1.5) {
                 Text(provider.name)
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
@@ -127,7 +133,7 @@ struct ProviderDetailContent: View {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.72)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 24, height: 24)
                     .help("正在刷新…")
             } else {
                 PanelIconButton(systemName: "arrow.clockwise", help: "刷新该供应商") {
@@ -138,8 +144,8 @@ struct ProviderDetailContent: View {
                 onOpenSettings()
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
     }
 
     private func subtitle(provider: ProviderConfig, snapshot: QuotaSnapshot?) -> String {
@@ -194,8 +200,8 @@ struct ProviderDetailContent: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -231,56 +237,68 @@ struct ProviderDetailContent: View {
 
     @ViewBuilder
     private func snapshotView(provider: ProviderConfig, snapshot snap: QuotaSnapshot) -> some View {
-        if let plan = snap.plan {
-            let parts = planLines(plan)
-            if !parts.isEmpty {
-                Text(parts.joined(separator: " · "))
-                    .font(.system(size: 10.5))
+        VStack(alignment: .leading, spacing: 10) {
+            if let plan = snap.plan {
+                let parts = planLines(plan)
+                if !parts.isEmpty {
+                    Text(parts.joined(separator: " · "))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let trend = snap.trend {
+                OpenCodeTrendSection(trend: trend)
+                PanelDivider(inset: 0)
+            }
+
+            if !snap.windows.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(snap.windows) { window in
+                        WindowRow(window: window, displayMode: center.config.displayMode)
+                    }
+                }
+            }
+
+            if let balance = snap.balance {
+                balanceView(balance)
+            }
+
+            if let cost = snap.cost {
+                infoRow(label: "费用", value: QuotaFormat.money(cost.amount, currency: cost.currency))
+            }
+
+            if let usage = snap.usage {
+                let unit = usage.unit.map { " \($0)" } ?? ""
+                infoRow(label: "近 \(usage.days) 天用量", value: "\(QuotaFormat.number(usage.total))\(unit)")
+            }
+
+            if !snap.hasAnyData {
+                Text("暂无额度数据（未订阅套餐，或接口暂未开放）")
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-        }
 
-        if let trend = snap.trend {
-            OpenCodeTrendSection(trend: trend)
-        }
-
-        ForEach(snap.windows) { window in
-            WindowRow(window: window, displayMode: center.config.displayMode)
-        }
-
-        if let balance = snap.balance {
-            balanceView(balance)
-        }
-
-        if let cost = snap.cost {
-            infoRow(label: "费用", value: QuotaFormat.money(cost.amount, currency: cost.currency))
-        }
-
-        if let usage = snap.usage {
-            let unit = usage.unit.map { " \($0)" } ?? ""
-            infoRow(label: "近 \(usage.days) 天用量", value: "\(QuotaFormat.number(usage.total))\(unit)")
-        }
-
-        if !snap.hasAnyData {
-            Text("暂无额度数据（未订阅套餐，或接口暂未开放）")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-        }
-
-        if snap.stale {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9))
-                Text("数据 \(QuotaFormat.ago(snap.fetchedAt)) 刷新（刷新失败：\(snap.error ?? "未知错误")）")
-                    .font(.system(size: 10.5))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(.orange)
-        } else {
-            Text("\(QuotaFormat.ago(snap.fetchedAt))刷新")
-                .font(.system(size: 10.5))
+            if snap.stale {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9))
+                    Text("数据 \(QuotaFormat.ago(snap.fetchedAt)) 刷新（刷新失败：\(snap.error ?? "未知错误")）")
+                        .font(.system(size: 10))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(.orange)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 8.5, weight: .medium))
+                    Text("\(QuotaFormat.ago(snap.fetchedAt))刷新")
+                }
+                .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
+                .padding(.top, 1)
+            }
         }
     }
 
@@ -304,36 +322,48 @@ struct ProviderDetailContent: View {
     private func balanceView(_ balance: BalanceInfo) -> some View {
         let topped = balance.toppedUp ?? 0
         let granted = balance.granted ?? 0
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline) {
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("余额")
-                    .font(.system(size: 12, weight: .medium))
-                Spacer(minLength: 8)
-                Text(QuotaFormat.balanceText(balance))
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-            }
-            if topped > 0 || granted > 0 {
-                HStack(spacing: 10) {
-                    if topped > 0 {
-                        Text("充值 \(QuotaFormat.money(topped, currency: balance.currency))")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                if topped > 0 || granted > 0 {
+                    HStack(spacing: 8) {
+                        if topped > 0 {
+                            Text("充值 \(QuotaFormat.money(topped, currency: balance.currency))")
+                        }
+                        if granted > 0 {
+                            Text("赠金 \(QuotaFormat.money(granted, currency: balance.currency))")
+                        }
                     }
-                    if granted > 0 {
-                        Text("赠金 \(QuotaFormat.money(granted, currency: balance.currency))")
-                    }
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
                 }
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 8)
+            Text(QuotaFormat.balanceText(balance))
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.7)
+        )
     }
 
     private func infoRow(label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
         }
     }
 
@@ -356,8 +386,8 @@ struct ProviderDetailContent: View {
                 if center.copyBaseURL(provider.id) { flash("url") }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
     }
 
     private func flash(_ which: String) {
@@ -383,16 +413,21 @@ struct MergedProviderPanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("全部供应商")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                 Text("\(visible.count) 个")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule().fill(Color.primary.opacity(0.07))
+                    )
                 Spacer(minLength: 4)
                 if anyRefreshing {
                     ProgressView()
                         .controlSize(.small)
                         .scaleEffect(0.72)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                         .help("正在刷新…")
                 } else {
                     PanelIconButton(systemName: "arrow.clockwise", help: "刷新全部") {
@@ -400,12 +435,10 @@ struct MergedProviderPanelView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
 
-            Rectangle()
-                .fill(Color(nsColor: .separatorColor).opacity(0.45))
-                .frame(height: 1)
+            PanelDivider(inset: 16)
 
             if visible.isEmpty {
                 Text("没有在设置中勾选供应商")
@@ -417,10 +450,7 @@ struct MergedProviderPanelView: View {
                     VStack(spacing: 0) {
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, provider in
                             if index > 0 {
-                                Rectangle()
-                                    .fill(Color(nsColor: .separatorColor).opacity(0.45))
-                                    .frame(height: 1)
-                                    .padding(.horizontal, 14)
+                                PanelDivider(inset: 16)
                             }
                             ProviderDetailContent(
                                 center: center,
@@ -473,15 +503,17 @@ struct OpenCodeTrendSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             headline
             Text("Go 用量 · \(Self.fullDate(trend.cycleEnd))续费")
                 .font(.system(size: 9.5))
                 .foregroundStyle(.secondary)
+                .padding(.top, 3)
             forecastSentence
+                .padding(.top, 5)
             OpenCodeTrendChart(trend: trend, analysis: analysis, initialHoverX: previewHoverX)
                 .frame(height: 152)
-                .padding(.top, 1)
+                .padding(.top, 8)
             HStack(spacing: 5) {
                 Text("日均 \(String(format: "%.1f", analysis.avgDailyPercent))%")
                     .font(.system(size: 9.5, weight: .medium).monospacedDigit())
@@ -494,6 +526,7 @@ struct OpenCodeTrendSection: View {
             }
             .lineLimit(1)
             .minimumScaleFactor(0.8)
+            .padding(.top, 6)
         }
     }
 
@@ -670,6 +703,10 @@ private struct OpenCodeTrendChart: View {
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(0.02))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 0.7)
         )
     }
 
@@ -1150,32 +1187,32 @@ private struct WindowRow: View {
         let fraction = displayMode == .used ? used / 100 : remaining / 100
         let color: Color = used >= 100 ? .red : used >= 80 ? .orange : .green
 
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(window.label)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                 Spacer(minLength: 4)
                 Text(detailText(used: used, remaining: remaining))
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(used >= 80 ? color : Color.secondary)
             }
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.10))
+                    Capsule().fill(Color.primary.opacity(0.08))
                     Capsule()
                         .fill(color)
                         .frame(width: max(3, geo.size.width * min(1, max(0, fraction))))
                 }
             }
-            .frame(height: 5)
+            .frame(height: 4)
 
             if let resetAt = window.resetAt {
                 TimelineView(.periodic(from: Date(), by: 1)) { context in
                     let left = resetAt.timeIntervalSince(context.date)
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 9, weight: .medium))
+                            .font(.system(size: 8.5, weight: .medium))
                         if left > 0, let duration = QuotaFormat.duration(left) {
                             Text("\(duration) 后重置")
                         } else {
@@ -1183,8 +1220,9 @@ private struct WindowRow: View {
                         }
                         Spacer(minLength: 4)
                         Text(QuotaFormat.dateTime(resetAt))
+                            .monospacedDigit()
                     }
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                 }
             }
@@ -1209,16 +1247,16 @@ private struct PanelIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 11, weight: .medium))
-                .frame(width: 22, height: 22)
+                .font(.system(size: 11.5, weight: .medium))
+                .frame(width: 24, height: 24)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.primary.opacity(hovering ? 0.12 : 0))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(hovering ? 0.10 : 0))
                 )
-                .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(hovering ? Color.primary : Color.secondary)
         .onHover { hovering = $0 }
         .help(help)
     }
@@ -1241,17 +1279,22 @@ private struct PanelTextButton: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 6)
+            .padding(.vertical, 7)
+            .padding(.horizontal, 8)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(hovering && !disabled ? 0.13 : 0.07))
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(hovering && !disabled ? 0.11 : 0.055))
             )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.055), lineWidth: 0.7)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(disabled)
         .opacity(disabled ? 0.45 : 1)
+        .foregroundStyle(hovering && !disabled ? Color.primary : Color.primary.opacity(0.9))
         .onHover { hovering = $0 }
     }
 }
