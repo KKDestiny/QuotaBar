@@ -91,7 +91,6 @@ struct ProviderDetailContent: View {
         VStack(alignment: .leading, spacing: 0) {
             if let provider = center.provider(providerID) {
                 header(provider: provider)
-                PanelDivider(inset: 16)
                 content(provider: provider)
                 footer(provider: provider)
             } else {
@@ -165,7 +164,8 @@ struct ProviderDetailContent: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.top, 11)
+        .padding(.bottom, 5)
     }
 
     private func subtitle(provider: ProviderConfig, snapshot: QuotaSnapshot?) -> String {
@@ -231,7 +231,7 @@ struct ProviderDetailContent: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
