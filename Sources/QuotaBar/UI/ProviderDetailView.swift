@@ -114,10 +114,7 @@ struct ProviderDetailContent: View {
     private func header(provider: ProviderConfig) -> some View {
         let snap = center.snapshots[provider.id]
         let refreshing = center.refreshingIDs.contains(provider.id)
-        return HStack(alignment: .center, spacing: 9) {
-            Circle()
-                .fill(statusColor(provider: provider, snapshot: snap))
-                .frame(width: 8, height: 8)
+        return HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(provider.name)
                     .font(.system(size: 14, weight: .semibold))
@@ -128,20 +125,27 @@ struct ProviderDetailContent: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if refreshing {
-                // 刷新中：显示转圈动画（最少 0.7s，由 QuotaCenter 保证）
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.72)
-                    .frame(width: 24, height: 24)
-                    .help("正在刷新…")
-            } else {
-                PanelIconButton(systemName: "arrow.clockwise", help: "刷新该供应商") {
-                    center.manualRefresh(provider.id)
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(statusColor(provider: provider, snapshot: snap))
+                    .frame(width: 7, height: 7)
+                    .padding(.trailing, 2)
+                    .help(statusDescription(provider: provider, snapshot: snap))
+                if refreshing {
+                    // 刷新中：显示转圈动画（最少 0.7s，由 QuotaCenter 保证）
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.72)
+                        .frame(width: 24, height: 24)
+                        .help("正在刷新…")
+                } else {
+                    PanelIconButton(systemName: "arrow.clockwise", help: "刷新该供应商") {
+                        center.manualRefresh(provider.id)
+                    }
                 }
-            }
-            PanelIconButton(systemName: "gearshape", help: "设置") {
-                onOpenSettings()
+                PanelIconButton(systemName: "gearshape", help: "设置") {
+                    onOpenSettings()
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -154,6 +158,16 @@ struct ProviderDetailContent: View {
             return "\(provider.adapter.displayName) · 按量计费"
         }
         return provider.adapter.displayName
+    }
+
+    private func statusDescription(provider: ProviderConfig, snapshot: QuotaSnapshot?) -> String {
+        guard provider.hasKey, let snap = snapshot else { return "等待数据" }
+        if !snap.ok || snap.stale { return "数据未更新" }
+        if let worst = snap.worstWindow {
+            if worst.usedPercent >= 100 { return "额度已用尽" }
+            if worst.usedPercent >= 80 { return "用量偏高" }
+        }
+        return "状态正常"
     }
 
     private func statusColor(provider: ProviderConfig, snapshot: QuotaSnapshot?) -> Color {
