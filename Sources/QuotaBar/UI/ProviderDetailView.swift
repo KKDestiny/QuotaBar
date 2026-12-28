@@ -241,16 +241,16 @@ struct ProviderDetailContent: View {
             }
         }
 
+        if let trend = snap.trend {
+            OpenCodeTrendSection(trend: trend)
+        }
+
         ForEach(snap.windows) { window in
             WindowRow(window: window, displayMode: center.config.displayMode)
         }
 
         if let balance = snap.balance {
             balanceView(balance)
-        }
-
-        if let trend = snap.trend {
-            OpenCodeTrendSection(trend: trend)
         }
 
         if let cost = snap.cost {
