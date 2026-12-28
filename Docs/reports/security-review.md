@@ -4,7 +4,7 @@
 | --- | --- |
 | 报告版本 | 第 1 版（初始发布 v1.0.0 审查） |
 | 审查对象 | QuotaBar（macOS 菜单栏 AI 用量 / 余额小组件） |
-| 代码版本 | v1.0.3（基于 v1.0.0 审查；后续新增菜单栏合并布局、百分比窗口、刷新动画、拖拽排序、导入列表选择、关于页仓库链接与设置项重排，未改变网络 / 存储 / 凭据边界） |
+| 代码版本 | v1.0.3 及后续未发布改动（基于 v1.0.0 审查；后续新增菜单栏合并布局、百分比窗口、刷新动画、拖拽排序、导入列表选择、关于页仓库链接、设置项重排、输入框编辑菜单，以及 OpenCode 余额 / 月度趋势：仅新增只读 GET 端点与内存 CSV 解析，仍受 HTTPS / 固定域名 / 1 MB 响应上限约束，未改变网络 / 存储 / 凭据边界） |
 | 审查日期 | 2026-12-26 |
 | 审查范围 | `Sources/QuotaBar/**`（15 个 Swift 文件，约 3,700 行，含仅在 Debug 编译的预览 / 自测代码）、`Scripts/`、`Resources/Info.plist`、`Package.swift`、`README.md`、GitHub 发布与签名方式 |
 | 审查方法 | 威胁建模 + 逐文件手工审计 + 敏感 API 扫描 + 第三方客户端配置格式核查 + 本地复现 / 回归验证 + 构建产物核对（签名 / 架构 / 字符串扫描 / 文件权限） |
@@ -16,7 +16,7 @@
 
 QuotaBar 是一个以普通用户权限运行的菜单栏小工具，无第三方依赖、无特权辅助进程、无 entitlement。
 
-- **出站网络**：仅向 DeepSeek / MiniMax / 智谱 / OpenCode 四家的**官方 HTTPS 额度接口**发请求；请求只携带对应供应商的 API Key 与固定 `User-Agent`；不上传其它数据、无遥测。
+- **出站网络**：仅向 DeepSeek / MiniMax / 智谱 / OpenCode 四家的**官方 HTTPS 域名**上的额度 / 用量接口发请求（OpenCode 为 `/zen/go/v1/usage`、`/console/api/billing/status`、`/console/api/go/status`、`/console/api/v2/usage/export` 四个只读 GET）；请求只携带对应供应商的 API Key 与固定 `User-Agent`；不上传其它数据、无遥测。
 - **本地存储**：全部数据只在 `~/Library/Application Support/QuotaBar/`（目录 `0700`）：`config.json`（`0600`，含明文 API Key）与 `cache.json`（`0600`，不含 Key）。
 - **导入功能**：支持从 ZCode / WorkBuddy / Claude Code / MiniMax Agent 的本地配置只读导入（需用户点击）；TRAE 的自定义模型 Key 由 TRAE 服务端加密保存，本地无法读取，因此**不提供 TRAE 导入入口**。
 - **敏感操作**：复制 API Key 仅在用户点击按钮时写入系统剪贴板；界面只显示掩码，编辑弹窗可显式点眼睛查看。
@@ -43,7 +43,7 @@ QuotaBar 是一个以普通用户权限运行的菜单栏小工具，无第三�
 
 | 潜在攻击面 | 说明 | 审查结论 |
 | --- | --- | --- |
-| 厂商额度接口响应 | 4 个 HTTPS JSON 接口，响应字段直接进入数值 / 日期 / 字符串解析 | F-01、F-02 已修复：非有限数值丢弃、日期限制在 2000–2100 年、响应上限 1 MB、禁用重定向 |
+| 厂商额度接口响应 | 四家官方 HTTPS 接口（OpenCode 含 4 个只读 GET，其中 usage export 返回 CSV），响应字段直接进入数值 / 日期 / 字符串 / CSV 解析 | F-01、F-02 已修复：非有限数值丢弃、日期限制在 2000–2100 年、响应上限 1 MB（CSV 导出约 10 KB）、禁用重定向；CSV 解析仅内存处理，不落盘 |
 | 网络传输 | Bearer Token 随请求头发送 | 仅 HTTPS；域名固定为四家官方（ak / 国际区域按官方域名二选一）；F-03 已修复 |
 | 本机配置文件 | `~/Library/Application Support/QuotaBar/{config,cache}.json` | 目录 `0700`、文件 `0600`；临时文件 `0600` + 原子 rename；同用户其它进程可读属系统边界内 |
 | 第三方客户端配置导入 | 读取 `~/.zcode`、`~/.workbuddy`、`~/.claude`、`~/.minimax` 下的固定文件 | 只读、固定路径、单文件 ≤ 4 MB、仅 HTTPS + 可识别官方域名；不做路径拼接、不执行任何脚本；见 F-07 |
@@ -182,7 +182,7 @@ codesign --verify --deep --strict  → OK
 
 - **网络**：HTTPS-only；四家官方域名固定（DeepSeek / OpenCode 固定 URL；MiniMax / 智谱仅官方国内 / 国际域名）；禁止重定向；响应体上限 1 MB；单次重试仅针对 5xx / 网络错误；超时 15s（资源 25s）。
 - **凭据**：只存于 `0600` 的 `config.json`（目录 `0700`）；不写日志；界面掩码；复制需显式点击；导入时仅匹配官方域名 / HTTPS。
-- **解析**：JSON / YAML 子集解析全部使用可选类型与安全转换；数值 `isFinite`；日期限制 2000–2100；第三方配置文件大小上限 4 MB；无 `try!` / 强制类型转换（`AppDelegate` 的隐式可选仅用于 `applicationDidFinishLaunching` 前初始化的内部对象）。
+- **解析**：JSON / YAML 子集 / CSV 解析全部使用可选类型与安全转换；数值 `isFinite`；日期限制 2000–2100；第三方配置文件大小上限 4 MB；CSV 解析结果仅在内存中聚合为趋势快照；无 `try!` / 强制类型转换（`AppDelegate` 的隐式可选仅用于 `applicationDidFinishLaunching` 前初始化的内部对象）。
 - **本地文件**：只写 `AppPaths` 固定路径；写入使用 `0600` 临时文件 + 原子 rename；设置页「数据存储」打开文件只针对这三个固定路径。
 - **界面 / 链接**：SwiftUI 绘制，无 WebView / HTML 渲染；外链只有「关于」页硬编码的 `https://linxiaozhou.com`；无任意 URL 打开入口。
 - **构建 / 发布**：SwiftPM 无第三方包；Release 不含 Debug 入口；Universal 二进制；ad-hoc 签名 + Hardened Runtime；GitHub 公开发布并附 SHA256。
@@ -191,7 +191,7 @@ codesign --verify --deep --strict  → OK
 
 | 验证项 | 命令 / 方式 | 结果 |
 | --- | --- | --- |
-| 真实接口自测 | `.build/debug/QuotaBar --selftest --zcode` | DeepSeek 返回余额 `CNY -0.08`；OpenCode 返回 5 小时 / 本周 / 本月三个窗口（部分账号 100% 与错误 Key 提示）；MiniMax 返回 `no active token plan subscription`；智谱返回 `当前用户不存在coding plan`（错误均原样展示、不上报 Key） |
+| 真实接口自测 | `.build/debug/QuotaBar --selftest --zcode` | DeepSeek 返回余额 `CNY -0.08`；OpenCode 返回 5 小时 / 本周 / 本月三个窗口百分比、账期与月度趋势摘要（测试账号 17 天样本、预测与触顶区间；部分账号 100% 与错误 Key 提示）；MiniMax 返回 `no active token plan subscription`；智谱返回 `当前用户不存在coding plan`（错误均原样展示、不上报 Key） |
 | 多来源解析 | `.build/debug/QuotaBar --import-sources` | ZCode 7 个、WorkBuddy 2 个、Claude Code 1 个、MiniMax Agent 2 个；全部为官方域名供应商，无 Key 输出 |
 | 界面导入 | 实机点击菜单 →「从 WorkBuddy 导入」 | 配置写入 DeepSeek / MiniMax 两条并自动刷新；菜单栏显示 `DeepSeek -¥0.08，MiniMax —` |
 | 文件权限 | `stat -f '%Sp %N'` | 目录 `drwx------`（0700）；`config.json` `-rw-------`（0600） |

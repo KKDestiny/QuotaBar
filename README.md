@@ -2,7 +2,7 @@
 
 macOS 顶部菜单栏 AI 用量小组件（原生 Swift / AppKit + SwiftUI，macOS 13+）。
 
-通过 DeepSeek / MiniMax / 智谱 GLM Coding Plan / OpenCode Go 的官方额度接口查询用量与余额；只在本机读取配置、直连官方接口，不经过任何中转服务器。
+通过 DeepSeek / MiniMax / 智谱 GLM Coding Plan / OpenCode Go 的官方额度接口查询用量与余额，OpenCode Go 还支持月度趋势预测；只在本机读取配置、直连官方接口，不经过任何中转服务器。
 
 ![菜单栏](Docs/screenshots/preview-statusbar.png)
 
@@ -26,6 +26,7 @@ macOS 顶部菜单栏 AI 用量小组件（原生 Swift / AppKit + SwiftUI，mac
 
 - 套餐名称、状态、自动续费、到期时间
 - 所有窗口（如 5 小时 / 本周 / 本月）：已用 %、剩余 %、进度条、重置倒计时 + 具体重置时间（每秒更新）
+- OpenCode Go 额外展示「月度趋势」图——当前账期每日累计实际用量、按近 3 个完整日加权日均推算的预测线与波动区间、100% 限额虚线、预计触顶日期及区间（未触顶时显示月末预计百分比）；额度仅按百分比展示（不同模型计价不同，不展示容易误解的美元额度金额）。鼠标悬停在图表上会显示竖线定位和浮层：实际区间显示日期、实际累计百分比与较前一日变化，预测区间显示日期、预测百分比与预测区间
 - 余额与明细（充值 / 赠金）；若接口返回费用 / 近 N 天用量也会展示
 - 数据刷新时间；刷新失败时保留上次成功数据并标黄提示
 - 底部两个复制按钮：**复制 API Key**、**复制 URL**（即该供应商配置的 API 接入地址），点击后 1.5 秒内显示「已复制」
@@ -47,7 +48,7 @@ macOS 顶部菜单栏 AI 用量小组件（原生 Swift / AppKit + SwiftUI，mac
   - **DeepSeek**：按量计费，`GET /user/balance` → 余额
   - **MiniMax**：`GET /v1/token_plan/remains` → 5 小时 / 本周（需 Token Plan 订阅 Key，通常 `sk-cp` 开头）
   - **智谱 GLM Coding Plan**：`GET /api/monitor/usage/quota/limit` → 5 小时 / 本周
-  - **OpenCode Go**：`GET /zen/go/v1/usage` → 5 小时 / 本周 / 本月
+  - **OpenCode Go**：`GET /zen/go/v1/usage` → 5 小时 / 本周 / 本月；`GET /console/api/go/status` → 当前账期与趋势校准（界面只展示百分比）；`GET /console/api/v2/usage/export?range=90d` → 当前账期每日用量（聚合为月度趋势）；同时读取 Console 账户余额 `GET /console/api/billing/status`（USD，`prepaid` + `pay-as-you-go` 时展示；仅个人 API Key 可读余额，service account key 只显示订阅窗口；无 Go 订阅的按量计费账号直接显示余额）
 - API URL 用于识别国内 / 国际区域（MiniMax `minimaxi.com` ↔ `minimax.io`、智谱 `open.bigmodel.cn` ↔ `api.z.ai`），同时就是「复制 URL」复制的内容
 - 「从客户端导入」会自动检测本机可读取的常用客户端，只列出**真正能读到受支持供应商 + API Key** 的来源：
   - **ZCode**：`~/.zcode/v2/provider_config.json` + `~/.zcode/v2/config.json`（含内置 Coding Plan）
@@ -98,7 +99,7 @@ swift Scripts/make-icon.swift             # 重新生成图标 → Resources/App
 
 ## 数据与隐私
 
-- 所有请求直连各厂商官方 HTTPS 域名（DeepSeek `api.deepseek.com`；MiniMax 按 API URL 选 `api.minimaxi.com` / `api.minimax.io`；智谱 `open.bigmodel.cn` / `api.z.ai`；OpenCode `opencode.ai`），禁止 HTTP 与自动重定向，响应上限 1 MB；不经过任何第三方服务器，无遥测
+- 所有请求直连各厂商官方 HTTPS 域名（DeepSeek `api.deepseek.com`；MiniMax 按 API URL 选 `api.minimaxi.com` / `api.minimax.io`；智谱 `open.bigmodel.cn` / `api.z.ai`；OpenCode `opencode.ai` 的 `/zen/go/v1/usage`、`/console/api/billing/status`、`/console/api/go/status`、`/console/api/v2/usage/export`），禁止 HTTP 与自动重定向，响应上限 1 MB；不经过任何第三方服务器，无遥测
 - 所有数据只存放在本机一个目录：`~/Library/Application Support/QuotaBar/`（目录 `0700`）
   - `config.json`（`0600`）：供应商、API Key（**明文存储**，仅当前用户可读）、显示方式、刷新间隔
   - `cache.json`（`0600`）：最近一次用量快照（不含 Key），用于启动时立即显示上次数据、失败时保留旧值并标 stale
@@ -111,7 +112,7 @@ swift Scripts/make-icon.swift             # 重新生成图标 → Resources/App
 
 ## 已知限制与说明
 
-- **费用 / 近 N 天用量**：数据模型与详情界面已预留并支持展示（快照含 `cost`、`usage` 字段），但四家官方额度接口目前都不返回费用或历史消费金额，因此当前不会出现这两行；接口以后提供时会自动显示
+- **费用 / 近 N 天用量**：数据模型与详情界面已预留 `cost`、`usage` 字段，DeepSeek / MiniMax / 智谱官方额度接口不返回这两项；OpenCode Go 的月度趋势来自 Console 的 `go/status` 与 90 天 usage export（导出中的每日金额为列表价，内部按 `go/status` 的当月用量比例等比校准后再转成百分比；预测线、波动区间与触顶日期为按近 3 个完整日加权日均的本地估算，仅供参考）
 - **MiniMax** 只支持 Token Plan 套餐额度接口；按量计费的普通 Key 会返回 `no active token plan subscription`，详情框会原样提示
 - 菜单栏百分比为「最接近用尽」窗口的数值；悬停详情可看到所有窗口
 - 国内 / 国际区域由 API URL 的域名推断，不需要单独选择区域；如果账号与区域不匹配，会在详情框提示检查 API URL
