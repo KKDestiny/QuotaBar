@@ -124,31 +124,48 @@ struct ProviderDetailContent: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(statusColor(provider: provider, snapshot: snap))
-                    .frame(width: 7, height: 7)
-                    .padding(.trailing, 2)
-                    .help(statusDescription(provider: provider, snapshot: snap))
-                if refreshing {
-                    // 刷新中：显示转圈动画（最少 0.7s，由 QuotaCenter 保证）
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.72)
-                        .frame(width: 24, height: 24)
-                        .help("正在刷新…")
-                } else {
-                    PanelIconButton(systemName: "arrow.clockwise", help: "刷新该供应商") {
-                        center.manualRefresh(provider.id)
+            VStack(alignment: .trailing, spacing: 2) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(statusColor(provider: provider, snapshot: snap))
+                        .frame(width: 7, height: 7)
+                        .padding(.trailing, 2)
+                        .help(statusDescription(provider: provider, snapshot: snap))
+                    if refreshing {
+                        // 刷新中：显示转圈动画（最少 0.7s，由 QuotaCenter 保证）
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.72)
+                            .frame(width: 24, height: 24)
+                            .help("正在刷新…")
+                    } else {
+                        PanelIconButton(systemName: "arrow.clockwise", help: "刷新该供应商") {
+                            center.manualRefresh(provider.id)
+                        }
+                    }
+                    PanelIconButton(systemName: "gearshape", help: "设置") {
+                        onOpenSettings()
                     }
                 }
-                PanelIconButton(systemName: "gearshape", help: "设置") {
-                    onOpenSettings()
+                if let snap {
+                    TimelineView(.periodic(from: Date(), by: 30)) { context in
+                        HStack(spacing: 3) {
+                            if snap.stale {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 8))
+                            }
+                            Text("\(QuotaFormat.ago(snap.fetchedAt, now: context.date))刷新")
+                        }
+                        .font(.system(size: 9))
+                        .foregroundStyle(snap.stale ? Color.orange : Color.secondary.opacity(0.85))
+                        .lineLimit(1)
+                        .help("上次刷新：\(QuotaFormat.dateTime(snap.fetchedAt))")
+                    }
                 }
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 11)
+        .padding(.vertical, 10)
     }
 
     private func subtitle(provider: ProviderConfig, snapshot: QuotaSnapshot?) -> String {
@@ -297,20 +314,11 @@ struct ProviderDetailContent: View {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 9))
-                    Text("数据 \(QuotaFormat.ago(snap.fetchedAt)) 刷新（刷新失败：\(snap.error ?? "未知错误")）")
+                    Text("上次刷新失败：\(snap.error ?? "未知错误")")
                         .font(.system(size: 10))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .foregroundStyle(.orange)
-            } else {
-                HStack(spacing: 4) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 8.5, weight: .medium))
-                    Text("\(QuotaFormat.ago(snap.fetchedAt))刷新")
-                }
-                .font(.system(size: 9.5))
-                .foregroundStyle(.tertiary)
-                .padding(.top, 1)
             }
         }
     }
