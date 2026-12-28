@@ -71,10 +71,11 @@ enum PreviewRunner {
             guard let date = trendCalendar.date(byAdding: .day, value: index, to: trendStart) else { continue }
             trendDays.append(OpenCodeTrendDay(day: trendFormatter.string(from: date), costUSD: cost, requests: 900 + index * 130))
         }
-        let openCodeTrend = OpenCodeTrendData(
+        var openCodeTrend = OpenCodeTrendData(
             cycleStart: trendStart, cycleEnd: trendEnd,
             limitUSD: 240, usedUSD: 213.26, days: trendDays
         )
+        openCodeTrend.reportedMonthPercent = 88
         snapshots[opencode.id] = QuotaSnapshot(
             providerId: opencode.id, ok: true,
             windows: [
@@ -82,7 +83,7 @@ enum PreviewRunner {
                             resetAt: now.addingTimeInterval(4 * 3600 + 20 * 60), dynamic: true),
                 QuotaWindow(label: "本周", used: 14.03, quota: 100, unit: "%",
                             resetAt: now.addingTimeInterval(2 * 86400 + 7 * 3600)),
-                QuotaWindow(label: "本月", used: 88.86, quota: 100, unit: "%",
+                QuotaWindow(label: "本月", used: 88, quota: 100, unit: "%",
                             resetAt: now.addingTimeInterval(9 * 86400 + 2 * 3600))
             ],
             balance: BalanceInfo(amount: 3.42, currency: "USD"),
@@ -125,14 +126,15 @@ enum PreviewRunner {
         saveDetail(center: center, provider: minimax, dark: false, to: directory, name: "detail-minimax-light")
         saveDetail(center: center, provider: deepseek, dark: true, to: directory, name: "detail-deepseek-dark")
         saveDetail(center: center, provider: opencode, dark: true, to: directory, name: "detail-opencode-dark")
+        saveDetail(center: center, provider: opencode, dark: false, to: directory, name: "detail-opencode-light")
         saveDetail(center: center, provider: zhipu, dark: true, to: directory, name: "detail-zhipu-dark")
 
         for (hoverX, suffix) in [(CGFloat(120), "actual"), (CGFloat(220), "forecast")] {
             let view = OpenCodeTrendSection(trend: openCodeTrend, previewHoverX: hoverX)
                 .padding(12)
-                .frame(width: 316, height: 214, alignment: .topLeading)
+                .frame(width: 316, height: 258, alignment: .topLeading)
                 .background(Color(nsColor: .windowBackgroundColor))
-            saveView(view, size: CGSize(width: 316, height: 214), dark: true,
+            saveView(view, size: CGSize(width: 316, height: 258), dark: true,
                      to: directory, name: "trend-hover-\(suffix)-dark")
         }
 

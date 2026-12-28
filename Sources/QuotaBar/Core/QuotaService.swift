@@ -266,7 +266,8 @@ enum QuotaService {
         // 月度趋势：当前账期每日用量（由 usage export CSV 聚合，go/status 提供账期与当月总额）
         var trend: OpenCodeTrendData?
         if let goRoot, export.ok, !export.text.isEmpty,
-           let parsed = OpenCodeTrendParser.parse(goStatus: goRoot, exportCSV: export.text) {
+           var parsed = OpenCodeTrendParser.parse(goStatus: goRoot, exportCSV: export.text) {
+            parsed.reportedMonthPercent = Parse.num(Parse.dict(usage["monthly"])?["percent"])
             trend = parsed
         }
 

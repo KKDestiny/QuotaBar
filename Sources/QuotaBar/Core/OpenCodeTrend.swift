@@ -14,11 +14,25 @@ struct OpenCodeTrendData: Codable, Equatable {
     var limitUSD: Double
     var usedUSD: Double
     var days: [OpenCodeTrendDay]
+    /// /zen/go/v1/usage 返回的整数月度百分比，用于标题展示与窗口百分比保持一致
+    var reportedMonthPercent: Double? = nil
 }
 
 struct OpenCodeTrendPoint: Equatable {
+    /// 图表上的时间坐标（通常为当日结束时刻）
     let date: Date
     let percent: Double
+    /// 该日请求数（仅实际数据点有值；用于悬停提示）
+    var requests: Int? = nil
+    /// 对应的 UTC 自然日（用于悬停提示展示日期，避免与坐标日期错一天）
+    var dayDate: Date? = nil
+
+    init(date: Date, percent: Double, requests: Int? = nil, dayDate: Date? = nil) {
+        self.date = date
+        self.percent = percent
+        self.requests = requests
+        self.dayDate = dayDate
+    }
 }
 
 struct OpenCodeTrendAnalysis: Equatable {
@@ -62,7 +76,7 @@ extension OpenCodeTrendData {
         let dayPercents = days.map { max(0, $0.costUSD) * scale / limit * 100 }
 
         let formatter = Self.dayFormatter()
-        var actual: [OpenCodeTrendPoint] = [OpenCodeTrendPoint(date: cycleStart, percent: 0)]
+        var actual: [OpenCodeTrendPoint] = [OpenCodeTrendPoint(date: cycleStart, percent: 0, requests: 0)]
         var cumulative = 0.0
         for (index, day) in days.enumerated() {
             cumulative += dayPercents[index]
@@ -70,9 +84,19 @@ extension OpenCodeTrendData {
             let dayEnd = min(dayStart.addingTimeInterval(86400), now, cycleEnd)
             let pointDate = max(dayEnd, cycleStart)
             if let last = actual.last, pointDate <= last.date {
-                actual[actual.count - 1] = OpenCodeTrendPoint(date: last.date, percent: cumulative)
+                actual[actual.count - 1] = OpenCodeTrendPoint(
+                    date: last.date,
+                    percent: cumulative,
+                    requests: (last.requests ?? 0) + day.requests,
+                    dayDate: dayStart
+                )
             } else {
-                actual.append(OpenCodeTrendPoint(date: pointDate, percent: cumulative))
+                actual.append(OpenCodeTrendPoint(
+                    date: pointDate,
+                    percent: cumulative,
+                    requests: day.requests,
+                    dayDate: dayStart
+                ))
             }
         }
         if actual.count < 2 {

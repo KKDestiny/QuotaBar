@@ -448,7 +448,19 @@ struct MergedProviderPanelView: View {
     }
 }
 
-/// OpenCode 月度趋势：实际累计用量、预测线与区间、预计触顶时间；悬停图表显示对应日期数据
+private enum TrendPalette {
+    static let actual = Color.green
+    static let forecast = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark
+            ? NSColor(calibratedRed: 0.95, green: 0.68, blue: 0.16, alpha: 1)
+            : NSColor(calibratedRed: 0.78, green: 0.48, blue: 0.02, alpha: 1)
+    })
+    static let limit = Color.primary.opacity(0.55)
+    static let grid = Color.primary.opacity(0.07)
+}
+
+/// OpenCode 月度趋势：额度使用标题、实际累计、预测线/区间、预计触顶时间与悬停明细
 struct OpenCodeTrendSection: View {
     let trend: OpenCodeTrendData
     private let analysis: OpenCodeTrendAnalysis
@@ -461,70 +473,83 @@ struct OpenCodeTrendSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 6) {
-                Text("月度趋势")
-                    .font(.system(size: 12, weight: .semibold))
-                Spacer(minLength: 4)
-                forecastLabel
-            }
-
+        VStack(alignment: .leading, spacing: 4) {
+            headline
+            Text("Go 用量 · \(Self.fullDate(trend.cycleEnd))续费")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+            forecastSentence
             OpenCodeTrendChart(trend: trend, analysis: analysis, initialHoverX: previewHoverX)
-                .frame(height: 132)
-
-            HStack(spacing: 8) {
-                Text("近 3 天加权日均 \(String(format: "%.1f", analysis.avgDailyPercent))%/天 · 样本 \(analysis.sampleDays) 天")
-                    .font(.system(size: 9.5))
+                .frame(height: 152)
+                .padding(.top, 1)
+            HStack(spacing: 5) {
+                Text("日均 \(String(format: "%.1f", analysis.avgDailyPercent))%")
+                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                Text("· 样本 \(analysis.sampleDays) 天")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
                 Spacer(minLength: 4)
                 legend
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
         }
     }
 
+    private var headline: some View {
+        Text("月度额度已用 \(Int((trend.reportedMonthPercent ?? analysis.currentPercent).rounded(.down)))%")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.primary)
+    }
+
     @ViewBuilder
-    private var forecastLabel: some View {
+    private var forecastSentence: some View {
         if analysis.currentPercent >= 100 {
-            Text("已触顶")
+            Text("本月额度已触顶")
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(TrendPalette.forecast)
         } else if let hitDate = analysis.hitDate {
-            VStack(alignment: .trailing, spacing: 1) {
-                Text("预计 \(Self.monthDay(hitDate)) 触顶")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.orange)
-                if let start = analysis.hitRangeStart, let end = analysis.hitRangeEnd {
-                    Text("区间 \(Self.shortDate(start))–\(Self.shortDate(end))")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
-                }
-            }
+            (Text("按当前速度，将于 ")
+                + Text(Self.fullDate(hitDate)).foregroundColor(TrendPalette.forecast).fontWeight(.semibold)
+                + Text("达到上限"))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
         } else {
-            Text("月末预计 \(Int(analysis.projectedEndPercent.rounded()))%")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(analysis.projectedEndPercent >= 100 ? Color.orange : Color.secondary)
+            (Text("按当前速度，月末预计 ")
+                + Text("\(Int(analysis.projectedEndPercent.rounded()))%")
+                    .foregroundColor(TrendPalette.forecast)
+                    .fontWeight(.semibold))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.primary)
         }
     }
 
     private var legend: some View {
         HStack(spacing: 7) {
-            legendItem(color: .green, title: "实际")
-            legendItem(color: .orange, title: "预测")
-            legendItem(color: .orange.opacity(0.35), title: "区间", isBox: true)
-            legendItem(color: .orange.opacity(0.8), title: "限额", isDashed: true)
+            legendItem(color: TrendPalette.actual, title: "用量")
+            legendItem(color: TrendPalette.forecast, title: "预测")
+            legendItem(color: TrendPalette.limit, title: "月度上限", isDashed: true)
         }
     }
 
-    private func legendItem(color: Color, title: String, isBox: Bool = false, isDashed: Bool = false) -> some View {
+    private func legendItem(color: Color, title: String, isDashed: Bool = false) -> some View {
         HStack(spacing: 3) {
-            if isBox {
-                RoundedRectangle(cornerRadius: 1.5).fill(color).frame(width: 8, height: 5)
-            } else {
-                Rectangle().fill(color).frame(width: 8, height: isDashed ? 1 : 2)
+            Canvas { context, size in
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: size.height / 2))
+                path.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+                context.stroke(
+                    path,
+                    with: .color(color),
+                    style: StrokeStyle(lineWidth: 1.5, dash: isDashed ? [3, 2] : [])
+                )
             }
-            Text(title).font(.system(size: 9)).foregroundStyle(.secondary)
+            .frame(width: 9, height: 4)
+            Text(title)
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -536,12 +561,21 @@ struct OpenCodeTrendSection: View {
         return f
     }
 
+    fileprivate static let monthDayFormatter = utcFormatter("M月d日")
+    fileprivate static let fullDateFormatter = utcFormatter("yyyy年M月d日")
+    fileprivate static let weekdayFormatter = utcFormatter("M月d日EEE")
+    fileprivate static let xAxisFormatter = utcFormatter("M月d日")
+
     fileprivate static func monthDay(_ date: Date) -> String {
-        utcFormatter("M月d日").string(from: date)
+        monthDayFormatter.string(from: date)
     }
 
-    fileprivate static func shortDate(_ date: Date) -> String {
-        utcFormatter("M/d").string(from: date)
+    fileprivate static func fullDate(_ date: Date) -> String {
+        fullDateFormatter.string(from: date)
+    }
+
+    fileprivate static func weekdayDate(_ date: Date) -> String {
+        weekdayFormatter.string(from: date)
     }
 }
 
@@ -555,7 +589,7 @@ private struct TrendChartLayout {
         let left: CGFloat = 30
         let right: CGFloat = 6
         let top: CGFloat = 8
-        let bottom: CGFloat = 16
+        let bottom: CGFloat = 22
         plot = CGRect(x: left, y: top, width: max(10, size.width - left - right),
                       height: max(10, size.height - top - bottom))
         start = trend.cycleStart
@@ -585,6 +619,7 @@ private struct TrendHoverSample: Equatable {
     let lowPercent: Double?
     let highPercent: Double?
     let deltaPercent: Double?
+    let requests: Int?
 }
 
 private struct OpenCodeTrendChart: View {
@@ -619,14 +654,14 @@ private struct OpenCodeTrendChart: View {
                 .frame(width: size.width, height: size.height)
 
                 if let hoverSample {
-                    let tooltipWidth: CGFloat = 138
+                    let tooltipWidth = TrendHoverTooltip.width
                     let gap: CGFloat = 8
                     let preferredX = hoverSample.anchorX + gap + tooltipWidth <= size.width - 2
                         ? hoverSample.anchorX + gap
                         : hoverSample.anchorX - gap - tooltipWidth
                     let tooltipX = max(2, min(preferredX, size.width - tooltipWidth - 2))
                     TrendHoverTooltip(sample: hoverSample)
-                        .offset(x: tooltipX, y: 4)
+                        .offset(x: tooltipX, y: 3)
                         .allowsHitTesting(false)
                 }
             }
@@ -662,11 +697,12 @@ private struct OpenCodeTrendChart: View {
             return TrendHoverSample(
                 kind: .actual,
                 anchorX: layout.x(nearest.date),
-                date: nearest.date,
+                date: nearest.dayDate ?? nearest.date,
                 percent: nearest.percent,
                 lowPercent: nil,
                 highPercent: nil,
-                deltaPercent: delta
+                deltaPercent: delta,
+                requests: nearest.requests
             )
         }
 
@@ -687,13 +723,16 @@ private struct OpenCodeTrendChart: View {
             percent: avg,
             lowPercent: min(low, avg),
             highPercent: max(high, avg),
-            deltaPercent: nil
+            deltaPercent: nil,
+            requests: nil
         )
     }
 
     private func drawChart(context: inout GraphicsContext, size: CGSize, hover: TrendHoverSample?) {
         let layout = TrendChartLayout(size: size, trend: trend)
         let plot = layout.plot
+        let actualColor = TrendPalette.actual
+        let forecastColor = TrendPalette.forecast
 
         func x(_ date: Date) -> CGFloat { layout.x(date) }
         func y(_ percent: Double) -> CGFloat { layout.y(percent, yMax: analysis.yMax) }
@@ -702,26 +741,63 @@ private struct OpenCodeTrendChart: View {
         let background = Path(roundedRect: plot.insetBy(dx: -4, dy: -2), cornerRadius: 6)
         context.fill(background, with: .color(Color.primary.opacity(0.035)))
 
-        // 0% / 顶部网格线
-        var baseGrid = Path()
-        baseGrid.move(to: CGPoint(x: plot.minX, y: y(0)))
-        baseGrid.addLine(to: CGPoint(x: plot.maxX, y: y(0)))
-        context.stroke(baseGrid, with: .color(Color.primary.opacity(0.10)), style: StrokeStyle(lineWidth: 1))
-        if analysis.yMax > 100 {
-            var topGrid = Path()
-            topGrid.move(to: CGPoint(x: plot.minX, y: y(analysis.yMax)))
-            topGrid.addLine(to: CGPoint(x: plot.maxX, y: y(analysis.yMax)))
-            context.stroke(topGrid, with: .color(Color.primary.opacity(0.06)), style: StrokeStyle(lineWidth: 1))
+        // 水平网格（50% 一档）
+        let yValues = stride(from: 0.0, through: analysis.yMax, by: 50.0).map { $0 }
+        for value in yValues where value != 100 {
+            var line = Path()
+            line.move(to: CGPoint(x: plot.minX, y: y(value)))
+            line.addLine(to: CGPoint(x: plot.maxX, y: y(value)))
+            context.stroke(
+                line,
+                with: .color(value == 0 ? Color.primary.opacity(0.12) : TrendPalette.grid),
+                style: StrokeStyle(lineWidth: 1)
+            )
         }
 
-        // 100% 限额线
+        // 100% 月度上限线
         var limitLine = Path()
         limitLine.move(to: CGPoint(x: plot.minX, y: y(100)))
         limitLine.addLine(to: CGPoint(x: plot.maxX, y: y(100)))
-        context.stroke(limitLine, with: .color(Color.orange.opacity(0.75)),
+        context.stroke(limitLine, with: .color(TrendPalette.limit),
                        style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
 
-        // 预测区间带
+        // 当前日期虚线
+        var nowLine = Path()
+        nowLine.move(to: CGPoint(x: x(analysis.baseDate), y: plot.minY))
+        nowLine.addLine(to: CGPoint(x: x(analysis.baseDate), y: plot.maxY))
+        context.stroke(nowLine, with: .color(Color.primary.opacity(0.20)),
+                       style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+
+        // 预测触顶日期参考线
+        if analysis.currentPercent < 100, let hitDate = analysis.hitDate,
+           hitDate >= layout.start, hitDate <= layout.end {
+            var hitLine = Path()
+            hitLine.move(to: CGPoint(x: x(hitDate), y: plot.minY))
+            hitLine.addLine(to: CGPoint(x: x(hitDate), y: plot.maxY))
+            context.stroke(hitLine, with: .color(forecastColor.opacity(0.28)),
+                           style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+        }
+
+        // 实际曲线下方渐变填充
+        if analysis.actual.count >= 2, let first = analysis.actual.first, let last = analysis.actual.last {
+            var area = Path()
+            area.move(to: CGPoint(x: x(first.date), y: plot.maxY))
+            for point in analysis.actual {
+                area.addLine(to: CGPoint(x: x(point.date), y: y(point.percent)))
+            }
+            area.addLine(to: CGPoint(x: x(last.date), y: plot.maxY))
+            area.closeSubpath()
+            context.fill(
+                area,
+                with: .linearGradient(
+                    Gradient(colors: [actualColor.opacity(0.22), actualColor.opacity(0.01)]),
+                    startPoint: CGPoint(x: plot.midX, y: plot.minY),
+                    endPoint: CGPoint(x: plot.midX, y: plot.maxY)
+                )
+            )
+        }
+
+        // 预测区间带（高 / 低）
         if analysis.forecastHigh.count == analysis.forecastLow.count, analysis.forecastHigh.count >= 2 {
             var band = Path()
             let highs = analysis.forecastHigh
@@ -734,32 +810,44 @@ private struct OpenCodeTrendChart: View {
                 band.addLine(to: CGPoint(x: x(point.date), y: y(point.percent)))
             }
             band.closeSubpath()
-            context.fill(band, with: .color(Color.orange.opacity(0.16)))
+            context.fill(band, with: .color(forecastColor.opacity(0.10)))
         }
 
-        // 当前点竖虚线
-        var nowLine = Path()
-        nowLine.move(to: CGPoint(x: x(analysis.baseDate), y: plot.minY))
-        nowLine.addLine(to: CGPoint(x: x(analysis.baseDate), y: plot.maxY))
-        context.stroke(nowLine, with: .color(Color.primary.opacity(0.18)),
-                       style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+        // 预测线下方浅色底 + 斜线纹理
+        if analysis.forecastAvg.count >= 2, let first = analysis.forecastAvg.first, let last = analysis.forecastAvg.last {
+            var area = Path()
+            area.move(to: CGPoint(x: x(first.date), y: plot.maxY))
+            area.addLine(to: CGPoint(x: x(first.date), y: y(first.percent)))
+            area.addLine(to: CGPoint(x: x(last.date), y: y(last.percent)))
+            area.addLine(to: CGPoint(x: x(last.date), y: plot.maxY))
+            area.closeSubpath()
+            context.fill(area, with: .color(forecastColor.opacity(0.045)))
+            context.drawLayer { layer in
+                layer.clip(to: area)
+                var hatch = Path()
+                let spacing: CGFloat = 5.5
+                var offset = -plot.height
+                while offset < plot.width {
+                    hatch.move(to: CGPoint(x: plot.minX + offset, y: plot.maxY))
+                    hatch.addLine(to: CGPoint(x: plot.minX + offset + plot.height, y: plot.minY))
+                    offset += spacing
+                }
+                layer.stroke(hatch, with: .color(forecastColor.opacity(0.18)),
+                             style: StrokeStyle(lineWidth: 0.7))
+            }
+        }
 
-        // 实际累计折线 + 圆点
+        // 实际累计折线（带轻微光晕）
         if analysis.actual.count >= 2 {
             var actualPath = Path()
             for (index, point) in analysis.actual.enumerated() {
                 let p = CGPoint(x: x(point.date), y: y(point.percent))
                 if index == 0 { actualPath.move(to: p) } else { actualPath.addLine(to: p) }
             }
-            context.stroke(actualPath, with: .color(.green),
+            context.stroke(actualPath, with: .color(actualColor.opacity(0.18)),
+                           style: StrokeStyle(lineWidth: 5.5, lineCap: .round, lineJoin: .round))
+            context.stroke(actualPath, with: .color(actualColor),
                            style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            for point in analysis.actual {
-                let center = CGPoint(x: x(point.date), y: y(point.percent))
-                let radius: CGFloat = 1.8
-                context.fill(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
-                                                    width: radius * 2, height: radius * 2)),
-                             with: .color(.green))
-            }
         }
 
         // 预测平均线
@@ -769,23 +857,48 @@ private struct OpenCodeTrendChart: View {
                 let p = CGPoint(x: x(point.date), y: y(point.percent))
                 if index == 0 { forecastPath.move(to: p) } else { forecastPath.addLine(to: p) }
             }
-            context.stroke(forecastPath, with: .color(.orange),
-                           style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            if let last = analysis.forecastAvg.last {
-                let center = CGPoint(x: x(last.date), y: y(last.percent))
-                let radius: CGFloat = 3
-                context.fill(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
-                                                    width: radius * 2, height: radius * 2)),
-                             with: .color(.orange))
-            }
+            context.stroke(forecastPath, with: .color(forecastColor.opacity(0.16)),
+                           style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+            context.stroke(forecastPath, with: .color(forecastColor),
+                           style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+        }
+
+        // 预测终点圆环 + 百分比标签
+        if let last = analysis.forecastAvg.last {
+            let center = CGPoint(x: x(last.date), y: y(last.percent))
+            let halo = Path(ellipseIn: CGRect(x: center.x - 5.6, y: center.y - 5.6, width: 11.2, height: 11.2))
+            context.fill(halo, with: .color(forecastColor.opacity(0.20)))
+            let ring = Path(ellipseIn: CGRect(x: center.x - 3.2, y: center.y - 3.2, width: 6.4, height: 6.4))
+            context.fill(ring, with: .color(Color(nsColor: .windowBackgroundColor)))
+            context.stroke(ring, with: .color(forecastColor), style: StrokeStyle(lineWidth: 1.6))
+
+            let label = Text("\(Int(analysis.projectedEndPercent.rounded()))%")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(forecastColor)
+            let labelX = min(plot.maxX - 2, x(last.date))
+            let labelY = max(plot.minY + 8, y(last.percent) - 6)
+            context.draw(label, at: CGPoint(x: labelX, y: labelY), anchor: .bottomTrailing)
+        }
+
+        // 预测触顶圆环（100% 位置）
+        if analysis.currentPercent < 100, let hitDate = analysis.hitDate,
+           hitDate >= layout.start, hitDate <= layout.end {
+            let center = CGPoint(x: x(hitDate), y: y(100))
+            let halo = Path(ellipseIn: CGRect(x: center.x - 5.8, y: center.y - 5.8, width: 11.6, height: 11.6))
+            context.fill(halo, with: .color(forecastColor.opacity(0.22)))
+            let ring = Path(ellipseIn: CGRect(x: center.x - 3.4, y: center.y - 3.4, width: 6.8, height: 6.8))
+            context.fill(ring, with: .color(Color(nsColor: .windowBackgroundColor)))
+            context.stroke(ring, with: .color(forecastColor), style: StrokeStyle(lineWidth: 1.7))
         }
 
         // 当前累计点高亮
         if let currentPoint = analysis.actual.last {
             let center = CGPoint(x: x(currentPoint.date), y: y(currentPoint.percent))
-            let outer = Path(ellipseIn: CGRect(x: center.x - 3.6, y: center.y - 3.6, width: 7.2, height: 7.2))
-            context.fill(outer, with: .color(.orange))
-            let inner = Path(ellipseIn: CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3, height: 3))
+            let halo = Path(ellipseIn: CGRect(x: center.x - 5.8, y: center.y - 5.8, width: 11.6, height: 11.6))
+            context.fill(halo, with: .color(actualColor.opacity(0.22)))
+            let outer = Path(ellipseIn: CGRect(x: center.x - 3.7, y: center.y - 3.7, width: 7.4, height: 7.4))
+            context.fill(outer, with: .color(actualColor))
+            let inner = Path(ellipseIn: CGRect(x: center.x - 1.7, y: center.y - 1.7, width: 3.4, height: 3.4))
             context.fill(inner, with: .color(Color(nsColor: .windowBackgroundColor)))
         }
 
@@ -800,119 +913,171 @@ private struct OpenCodeTrendChart: View {
             switch hover.kind {
             case .actual:
                 let center = CGPoint(x: hover.anchorX, y: y(hover.percent))
-                let outer = Path(ellipseIn: CGRect(x: center.x - 4.6, y: center.y - 4.6,
-                                                   width: 9.2, height: 9.2))
-                context.fill(outer, with: .color(.green))
-                let inner = Path(ellipseIn: CGRect(x: center.x - 2.0, y: center.y - 2.0,
-                                                   width: 4, height: 4))
+                let outer = Path(ellipseIn: CGRect(x: center.x - 4.8, y: center.y - 4.8,
+                                                   width: 9.6, height: 9.6))
+                context.fill(outer, with: .color(actualColor))
+                let inner = Path(ellipseIn: CGRect(x: center.x - 2.1, y: center.y - 2.1,
+                                                   width: 4.2, height: 4.2))
                 context.fill(inner, with: .color(Color(nsColor: .windowBackgroundColor)))
             case .forecast:
                 if let low = hover.lowPercent, let high = hover.highPercent {
                     var rangeLine = Path()
                     rangeLine.move(to: CGPoint(x: hover.anchorX, y: y(low)))
                     rangeLine.addLine(to: CGPoint(x: hover.anchorX, y: y(high)))
-                    context.stroke(rangeLine, with: .color(Color.orange.opacity(0.55)),
+                    context.stroke(rangeLine, with: .color(forecastColor.opacity(0.45)),
                                    style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     for value in [low, high] {
                         let center = CGPoint(x: hover.anchorX, y: y(value))
                         let dot = Path(ellipseIn: CGRect(x: center.x - 2.2, y: center.y - 2.2,
                                                          width: 4.4, height: 4.4))
-                        context.fill(dot, with: .color(Color.orange.opacity(0.85)))
+                        context.fill(dot, with: .color(forecastColor.opacity(0.8)))
                     }
                 }
                 let center = CGPoint(x: hover.anchorX, y: y(hover.percent))
-                let outer = Path(ellipseIn: CGRect(x: center.x - 4.4, y: center.y - 4.4,
-                                                   width: 8.8, height: 8.8))
-                context.fill(outer, with: .color(.orange))
-                let inner = Path(ellipseIn: CGRect(x: center.x - 1.9, y: center.y - 1.9,
-                                                   width: 3.8, height: 3.8))
+                let outer = Path(ellipseIn: CGRect(x: center.x - 4.6, y: center.y - 4.6,
+                                                   width: 9.2, height: 9.2))
+                context.fill(outer, with: .color(forecastColor))
+                let inner = Path(ellipseIn: CGRect(x: center.x - 2.0, y: center.y - 2.0,
+                                                   width: 4, height: 4))
                 context.fill(inner, with: .color(Color(nsColor: .windowBackgroundColor)))
             }
         }
 
         // Y 轴标签
-        let yLabels: [Double] = analysis.yMax > 100 ? [0, 100, analysis.yMax] : [0, 100]
-        for value in yLabels {
+        for value in yValues {
             let text = Text("\(Int(value))%")
                 .font(.system(size: 9))
                 .foregroundColor(Color.secondary)
             context.draw(text, at: CGPoint(x: plot.minX - 4, y: y(value)), anchor: .trailing)
         }
 
-        // X 轴标签
-        let midDate = layout.start.addingTimeInterval(layout.span / 2)
-        let formatter = OpenCodeTrendSection.formatMMdd
-        let xEntries: [(Date, UnitPoint, CGFloat)] = [
-            (layout.start, .leading, plot.minX),
-            (midDate, .center, plot.midX),
-            (layout.end, .trailing, plot.maxX)
+        // X 轴日期条
+        let barRect = CGRect(x: plot.minX - 2, y: plot.maxY + 4, width: plot.width + 4, height: 15)
+        context.fill(Path(roundedRect: barRect, cornerRadius: 4),
+                     with: .color(Color.primary.opacity(0.055)))
+
+        var candidates: [(date: Date, priority: Int, anchorX: CGFloat?)] = [
+            (layout.start, 1, nil),
+            (layout.end, 1, nil)
         ]
-        for (date, anchor, px) in xEntries {
-            let text = Text(formatter.string(from: date))
-                .font(.system(size: 9))
-                .foregroundColor(Color.secondary)
-            context.draw(text, at: CGPoint(x: px, y: plot.maxY + 9), anchor: anchor)
+        if analysis.currentPercent < 100, let hitDate = analysis.hitDate,
+           hitDate > layout.start, hitDate < layout.end {
+            candidates.append((hitDate, 2, nil))
+        }
+        if let hover {
+            // 悬停实际点时按曲线上的锚点定位标签，但展示数据对应的自然日
+            candidates.append((hover.date, 3, hover.anchorX))
+        } else {
+            candidates.append((layout.start.addingTimeInterval(layout.span / 2), 0, nil))
+        }
+
+        func candidateX(_ candidate: (date: Date, priority: Int, anchorX: CGFloat?)) -> CGFloat {
+            candidate.anchorX ?? x(candidate.date)
+        }
+
+        var selected: [(date: Date, priority: Int, anchorX: CGFloat?)] = []
+        for candidate in candidates.sorted(by: { $0.priority > $1.priority }) {
+            let px = candidateX(candidate)
+            if selected.contains(where: { abs(candidateX($0) - px) < 58 }) { continue }
+            selected.append(candidate)
+        }
+        let startX = x(layout.start)
+        let endX = x(layout.end)
+        selected.sort { candidateX($0) < candidateX($1) }
+
+        for tick in selected {
+            let tickX = candidateX(tick)
+            let isStart = abs(tickX - startX) < 1
+            let isEnd = abs(tickX - endX) < 1
+            let isHover = hover.map { abs($0.date.timeIntervalSince(tick.date)) < 43200 } ?? false
+            let isHit: Bool = {
+                guard analysis.currentPercent < 100, let hitDate = analysis.hitDate else { return false }
+                return abs(hitDate.timeIntervalSince(tick.date)) < 43200
+            }()
+            let anchor: UnitPoint = isStart ? .leading : (isEnd ? .trailing : .center)
+            let drawX: CGFloat
+            if isStart {
+                drawX = barRect.minX + 4
+            } else if isEnd {
+                drawX = barRect.maxX - 4
+            } else {
+                drawX = tickX
+            }
+            let color: Color = isHover ? .primary : (isHit ? forecastColor : .secondary)
+            let weight: Font.Weight = isHover ? .semibold : .regular
+            let text = Text(OpenCodeTrendSection.xAxisFormatter.string(from: tick.date))
+                .font(.system(size: 8.5, weight: weight))
+                .foregroundColor(color)
+            context.draw(text, at: CGPoint(x: drawX, y: barRect.midY), anchor: anchor)
         }
     }
 }
 
 private struct TrendHoverTooltip: View {
+    static let width: CGFloat = 150
     let sample: TrendHoverSample
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(sample.kind == .actual ? Color.green : Color.orange)
-                    .frame(width: 5, height: 5)
-                Text(OpenCodeTrendSection.monthDay(sample.date))
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-            Text(mainText)
-                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Text(subText)
-                .font(.system(size: 9.5).monospacedDigit())
+            Text(OpenCodeTrendSection.weekdayDate(sample.date))
+                .font(.system(size: 9.5, weight: .medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+
+            switch sample.kind {
+            case .actual:
+                tooltipRow(color: TrendPalette.actual, label: "已用",
+                           value: String(format: "%.1f%%", sample.percent))
+                tooltipRow(color: nil, label: "当天",
+                           value: sample.deltaPercent.map { String(format: "+%.1f%%", $0) } ?? "—")
+                tooltipRow(color: nil, label: "请求",
+                           value: sample.requests.map { Self.number($0) } ?? "—")
+            case .forecast:
+                tooltipRow(color: TrendPalette.forecast, label: "预测",
+                           value: String(format: "%.1f%%", sample.percent))
+                let low = sample.lowPercent ?? sample.percent
+                let high = sample.highPercent ?? sample.percent
+                tooltipRow(color: nil, label: "区间",
+                           value: String(format: "%.1f%%–%.1f%%", low, high))
+            }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .frame(width: 138, alignment: .leading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frame(width: Self.width, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.96))
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.97))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.8)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8)
         )
-        .shadow(color: Color.black.opacity(0.16), radius: 4, x: 0, y: 1)
+        .shadow(color: Color.black.opacity(0.18), radius: 4, x: 0, y: 1)
     }
 
-    private var mainText: String {
-        switch sample.kind {
-        case .actual:
-            return "实际累计 \(String(format: "%.1f", sample.percent))%"
-        case .forecast:
-            return "预测 \(String(format: "%.1f", sample.percent))%"
-        }
-    }
-
-    private var subText: String {
-        switch sample.kind {
-        case .actual:
-            if let delta = sample.deltaPercent {
-                return "较前一日 +\(String(format: "%.1f", delta))%"
+    private func tooltipRow(color: Color?, label: String, value: String) -> some View {
+        HStack(spacing: 4) {
+            if let color {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(color)
+                    .frame(width: 2.5, height: 9)
             }
-            return "账期起始"
-        case .forecast:
-            let low = sample.lowPercent ?? sample.percent
-            let high = sample.highPercent ?? sample.percent
-            return "区间 \(String(format: "%.1f", low))%–\(String(format: "%.1f", high))%"
+            Text(label)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 6)
+            Text(value)
+                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
         }
+    }
+
+    private static func number(_ value: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 }
 
@@ -973,10 +1138,6 @@ private struct TrendHoverTracker: NSViewRepresentable {
     func updateNSView(_ nsView: TrendHoverNSView, context: Context) {
         nsView.onHover = onHover
     }
-}
-
-extension OpenCodeTrendSection {
-    fileprivate static let formatMMdd: DateFormatter = utcFormatter("MM-dd")
 }
 
 private struct WindowRow: View {
