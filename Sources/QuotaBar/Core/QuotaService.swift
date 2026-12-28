@@ -7,16 +7,19 @@ struct AdapterResult {
     var balance: BalanceInfo?
     var cost: CostInfo?
     var usage: UsageInfo?
+    var trend: OpenCodeTrendData?
     var error: String?
 
     init(ok: Bool, plan: PlanInfo? = nil, windows: [QuotaWindow] = [], balance: BalanceInfo? = nil,
-         cost: CostInfo? = nil, usage: UsageInfo? = nil, error: String? = nil) {
+         cost: CostInfo? = nil, usage: UsageInfo? = nil, trend: OpenCodeTrendData? = nil,
+         error: String? = nil) {
         self.ok = ok
         self.plan = plan
         self.windows = windows
         self.balance = balance
         self.cost = cost
         self.usage = usage
+        self.trend = trend
         self.error = error
     }
 
@@ -203,16 +206,44 @@ enum QuotaService {
 
     private static func fetchOpenCode(provider: ProviderConfig, key: String) async -> AdapterResult {
         // 固定官方地址：API URL 仅用于复制/展示，避免把 Key 发往任意主机
-        guard let url = URL(string: "https://opencode.ai/zen/go/v1/usage") else { return .fail("查询地址无效") }
-        let r = await HTTPClient.request(url: url, headers: ["Authorization": "Bearer \(key)"])
+        guard let usageURL = URL(string: "https://opencode.ai/zen/go/v1/usage"),
+              let billingURL = URL(string: "https://opencode.ai/console/api/billing/status"),
+              let goStatusURL = URL(string: "https://opencode.ai/console/api/go/status"),
+              let exportURL = URL(string: "https://opencode.ai/console/api/v2/usage/export?range=90d") else {
+            return .fail("查询地址无效")
+        }
+        let headers = ["Authorization": "Bearer \(key)"]
+        // 并行拉取：订阅窗口百分比 / 账户余额 / 当前账期（趋势校准）/ 90 天每日用量导出
+        async let usageRequest = HTTPClient.request(url: usageURL, headers: headers)
+        async let billingRequest = HTTPClient.request(url: billingURL, headers: headers)
+        async let goStatusRequest = HTTPClient.request(url: goStatusURL, headers: headers)
+        async let exportRequest = HTTPClient.request(url: exportURL, headers: headers)
+        let (r, billing, goStatus, export) = await (usageRequest, billingRequest, goStatusRequest, exportRequest)
+
+        // 余额（可选）：个人 Key 的 prepaid / pay-as-you-go 工作区返回 balanceMicroCents（1 USD = 100,000,000）
+        var balance: BalanceInfo?
+        if billing.ok,
+           let root = Parse.dict(billing.json),
+           Parse.str(root["billingMode"]) == "prepaid",
+           Parse.str(root["mode"]) == "pay-as-you-go",
+           let microCents = Parse.num(root["balanceMicroCents"]) {
+            balance = BalanceInfo(amount: microCents / 100_000_000, currency: "USD")
+        }
+
         if !r.ok {
             if r.status == 401 { return .fail("API Key 无效（请用 opencode.ai/auth 的 Go 订阅 key）") }
+            // 没有 Go 订阅但可读取余额的按量计费账号：直接展示余额
+            if let balance { return AdapterResult(ok: true, balance: balance) }
             if r.status == 403 { return .fail("需要 OpenCode Go 订阅") }
             return .fail(r.failureMessage)
         }
         guard let root = Parse.dict(r.json), let usage = Parse.dict(root["usage"]) else {
+            if let balance { return AdapterResult(ok: true, balance: balance) }
             return .fail("响应缺少 usage 字段")
         }
+
+        // go/status：只用于当前账期与月度趋势内部校准；界面仅展示百分比
+        let goRoot = goStatus.ok ? Parse.dict(goStatus.json) : nil
 
         let labels = ["rolling": "5 小时", "weekly": "本周", "monthly": "本月"]
         let known = ["rolling", "weekly", "monthly"]
@@ -231,7 +262,14 @@ enum QuotaService {
                 dynamic: level == "rolling"
             ))
         }
-        return AdapterResult(ok: true, windows: windows)
-    }
 
+        // 月度趋势：当前账期每日用量（由 usage export CSV 聚合，go/status 提供账期与当月总额）
+        var trend: OpenCodeTrendData?
+        if let goRoot, export.ok, !export.text.isEmpty,
+           let parsed = OpenCodeTrendParser.parse(goStatus: goRoot, exportCSV: export.text) {
+            trend = parsed
+        }
+
+        return AdapterResult(ok: true, windows: windows, balance: balance, trend: trend)
+    }
 }

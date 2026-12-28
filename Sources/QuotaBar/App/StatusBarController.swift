@@ -24,6 +24,7 @@ final class HoverPanel: NSPanel {
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         animationBehavior = .none
+        acceptsMouseMovedEvents = true
     }
 }
 

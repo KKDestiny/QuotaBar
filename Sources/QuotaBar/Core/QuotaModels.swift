@@ -223,7 +223,6 @@ struct QuotaWindow: Codable, Identifiable, Equatable {
     var unit: String?
     var resetAt: Date?
     var dynamic: Bool = false
-
     var usedPercent: Double {
         guard quota > 0 else { return 0 }
         return max(0, min(100, used / quota * 100))
@@ -284,9 +283,11 @@ struct QuotaSnapshot: Codable, Equatable {
     var fetchedAt: Date
     var stale: Bool
     var error: String?
+    var trend: OpenCodeTrendData?
 
     init(providerId: UUID, ok: Bool, plan: PlanInfo? = nil, windows: [QuotaWindow] = [],
          balance: BalanceInfo? = nil, cost: CostInfo? = nil, usage: UsageInfo? = nil,
+         trend: OpenCodeTrendData? = nil,
          fetchedAt: Date = Date(), stale: Bool = false, error: String? = nil) {
         self.providerId = providerId
         self.ok = ok
@@ -295,6 +296,7 @@ struct QuotaSnapshot: Codable, Equatable {
         self.balance = balance
         self.cost = cost
         self.usage = usage
+        self.trend = trend
         self.fetchedAt = fetchedAt
         self.stale = stale
         self.error = error

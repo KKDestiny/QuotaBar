@@ -61,16 +61,32 @@ enum PreviewRunner {
             balance: BalanceInfo(amount: 12.5, currency: "CNY", granted: 2.5, toppedUp: 10.0),
             fetchedAt: now.addingTimeInterval(-42)
         )
+        let trendCalendar = OpenCodeTrendData.utcCalendar()
+        let trendFormatter = OpenCodeTrendData.dayFormatter()
+        let trendStart = trendCalendar.startOfDay(for: now.addingTimeInterval(-16 * 86400))
+        let trendEnd = trendCalendar.date(byAdding: .day, value: 31, to: trendStart) ?? now.addingTimeInterval(15 * 86400)
+        let rawCosts: [Double] = [4, 7, 11, 13, 10, 12, 15, 14, 13, 15, 17, 16, 14, 16, 5, 10, 12]
+        var trendDays: [OpenCodeTrendDay] = []
+        for (index, cost) in rawCosts.enumerated() {
+            guard let date = trendCalendar.date(byAdding: .day, value: index, to: trendStart) else { continue }
+            trendDays.append(OpenCodeTrendDay(day: trendFormatter.string(from: date), costUSD: cost, requests: 900 + index * 130))
+        }
+        let openCodeTrend = OpenCodeTrendData(
+            cycleStart: trendStart, cycleEnd: trendEnd,
+            limitUSD: 240, usedUSD: 213.26, days: trendDays
+        )
         snapshots[opencode.id] = QuotaSnapshot(
             providerId: opencode.id, ok: true,
             windows: [
-                QuotaWindow(label: "5 小时", used: 12, quota: 100, unit: "%",
+                QuotaWindow(label: "5 小时", used: 15.3, quota: 100, unit: "%",
                             resetAt: now.addingTimeInterval(4 * 3600 + 20 * 60), dynamic: true),
-                QuotaWindow(label: "本周", used: 67, quota: 100, unit: "%",
+                QuotaWindow(label: "本周", used: 14.03, quota: 100, unit: "%",
                             resetAt: now.addingTimeInterval(2 * 86400 + 7 * 3600)),
-                QuotaWindow(label: "本月", used: 88, quota: 100, unit: "%",
+                QuotaWindow(label: "本月", used: 88.86, quota: 100, unit: "%",
                             resetAt: now.addingTimeInterval(9 * 86400 + 2 * 3600))
             ],
+            balance: BalanceInfo(amount: 3.42, currency: "USD"),
+            trend: openCodeTrend,
             fetchedAt: now.addingTimeInterval(-3 * 60)
         )
         snapshots[zhipu.id] = QuotaSnapshot(
@@ -110,6 +126,15 @@ enum PreviewRunner {
         saveDetail(center: center, provider: deepseek, dark: true, to: directory, name: "detail-deepseek-dark")
         saveDetail(center: center, provider: opencode, dark: true, to: directory, name: "detail-opencode-dark")
         saveDetail(center: center, provider: zhipu, dark: true, to: directory, name: "detail-zhipu-dark")
+
+        for (hoverX, suffix) in [(CGFloat(120), "actual"), (CGFloat(220), "forecast")] {
+            let view = OpenCodeTrendSection(trend: openCodeTrend, previewHoverX: hoverX)
+                .padding(12)
+                .frame(width: 316, height: 214, alignment: .topLeading)
+                .background(Color(nsColor: .windowBackgroundColor))
+            saveView(view, size: CGSize(width: 316, height: 214), dark: true,
+                     to: directory, name: "trend-hover-\(suffix)-dark")
+        }
 
         saveMergedPanel(center: center, dark: true, to: directory, name: "merged-panel-dark")
         saveMergedPanel(center: center, dark: false, to: directory, name: "merged-panel-light")

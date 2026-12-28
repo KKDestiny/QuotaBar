@@ -40,6 +40,13 @@ enum SelfTestRunner {
                     if let balance = result.balance {
                         print("  balance: \(balance.currency) \(QuotaFormat.amount(balance.amount)) granted=\(balance.granted.map { QuotaFormat.amount($0) } ?? "-") toppedUp=\(balance.toppedUp.map { QuotaFormat.amount($0) } ?? "-")")
                     }
+                    if let trend = result.trend {
+                        let analysis = trend.analysis()
+                        let hit = analysis.hitDate.map { QuotaFormat.day($0) } ?? "-"
+                        let range = (analysis.hitRangeStart != nil && analysis.hitRangeEnd != nil)
+                            ? "\(QuotaFormat.day(analysis.hitRangeStart!))~\(QuotaFormat.day(analysis.hitRangeEnd!))" : "-"
+                        print("  trend: days=\(trend.days.count) current=\(String(format: "%.1f", analysis.currentPercent))% projected=\(String(format: "%.1f", analysis.projectedEndPercent))% avg=\(String(format: "%.2f", analysis.avgDailyPercent))%/day yMax=\(Int(analysis.yMax)) hit=\(hit) range=\(range)")
+                    }
                     if result.windows.isEmpty && result.balance == nil {
                         print("  (ok, no windows/balance)")
                     }

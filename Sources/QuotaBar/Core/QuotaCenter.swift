@@ -141,6 +141,7 @@ final class QuotaCenter: ObservableObject {
                 balance: result.balance,
                 cost: result.cost,
                 usage: result.usage,
+                trend: result.trend,
                 fetchedAt: now,
                 stale: false,
                 error: nil
