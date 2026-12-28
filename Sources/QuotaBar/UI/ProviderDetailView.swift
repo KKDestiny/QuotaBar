@@ -93,7 +93,6 @@ struct ProviderDetailContent: View {
                 header(provider: provider)
                 PanelDivider(inset: 16)
                 content(provider: provider)
-                PanelDivider(inset: 16)
                 footer(provider: provider)
             } else {
                 Text("供应商已被删除")
@@ -401,7 +400,8 @@ struct ProviderDetailContent: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
     }
 
     private func flash(_ which: String) {
