@@ -43,12 +43,15 @@ final class StatusBarController: NSObject {
 
     private var hosting: TrackingHostingView<AnyView>?
     private var panelTarget: PanelTarget?
+    private var panelPinned = false
     private var panelMouseInside = false
     private var showTimer: Timer?
     private var hideTimer: Timer?
     private var refitScheduled = false
     private var aboutWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
+    private var globalClickMonitor: Any?
+    private var localClickMonitor: Any?
 
     init(center: QuotaCenter, onOpenSettings: @escaping () -> Void) {
         self.center = center
@@ -90,9 +93,7 @@ final class StatusBarController: NSObject {
                 return
             }
             self.center.manualRefresh(id)
-            if self.panelTarget != .provider(id) {
-                self.showProviderPanel(providerID: id)
-            }
+            self.showProviderPanel(providerID: id, pinned: true)
         }
         barView.onClickEmpty = { [weak self] in
             guard let self else { return }
@@ -163,6 +164,9 @@ final class StatusBarController: NSObject {
         showTimer?.invalidate()
         showTimer = nil
 
+        // 点击打开的固定面板不响应悬停切换 / 自动收起
+        guard !panelPinned else { return }
+
         if center.config.layoutMode == .merged {
             // 合并布局：只有点击默认供应商才展开，悬停不自动弹出
             if id == nil { scheduleHide() }
@@ -178,11 +182,12 @@ final class StatusBarController: NSObject {
         showTimer = makeTimer(after: delay) { [weak self] in
             guard let self else { return }
             guard self.barView.hoveredID == id, self.center.provider(id) != nil else { return }
-            self.showProviderPanel(providerID: id)
+            self.showProviderPanel(providerID: id, pinned: false)
         }
     }
 
     private func scheduleHide(delay: TimeInterval = 0.35) {
+        guard !panelPinned else { return }
         hideTimer?.invalidate()
         hideTimer = makeTimer(after: delay) { [weak self] in
             guard let self else { return }
@@ -214,7 +219,7 @@ final class StatusBarController: NSObject {
 
     // MARK: - 详情面板
 
-    private func showProviderPanel(providerID: UUID) {
+    private func showProviderPanel(providerID: UUID, pinned: Bool) {
         guard let provider = center.provider(providerID), provider.showInBar else { return }
         setPanelRoot(AnyView(ProviderDetailView(
             center: center,
@@ -222,6 +227,12 @@ final class StatusBarController: NSObject {
             onOpenSettings: openSettingsFromPanel
         )))
         panelTarget = .provider(providerID)
+        panelPinned = pinned
+        if pinned {
+            installOutsideClickMonitor()
+        } else {
+            removeOutsideClickMonitor()
+        }
         panelMouseInside = false
         layoutPanel(anchorProviderID: providerID, initial: true)
         panel.orderFrontRegardless()
@@ -235,10 +246,53 @@ final class StatusBarController: NSObject {
             onOpenSettings: openSettingsFromPanel
         )))
         panelTarget = .merged
+        panelPinned = true
+        installOutsideClickMonitor()
         panelMouseInside = false
         layoutPanel(anchorProviderID: anchor, initial: true)
         panel.orderFrontRegardless()
         refreshBar()
+    }
+
+    // MARK: - 点击面板外部关闭
+
+    private func installOutsideClickMonitor() {
+        guard globalClickMonitor == nil, localClickMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            Task { @MainActor in self?.handleOutsideClick() }
+        }
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.handleLocalClick(event)
+            return event
+        }
+    }
+
+    private func removeOutsideClickMonitor() {
+        if let globalClickMonitor {
+            NSEvent.removeMonitor(globalClickMonitor)
+            self.globalClickMonitor = nil
+        }
+        if let localClickMonitor {
+            NSEvent.removeMonitor(localClickMonitor)
+            self.localClickMonitor = nil
+        }
+    }
+
+    private func handleLocalClick(_ event: NSEvent) {
+        guard panelPinned, panel.isVisible else { return }
+        // 点击面板自身、菜单栏条目或其宿主窗口时不在这里处理，交给对应控件
+        if event.window === panel { return }
+        if let barWindow = barView.window, event.window === barWindow { return }
+        if let buttonWindow = statusItem.button?.window, event.window === buttonWindow { return }
+        if panel.frame.contains(NSEvent.mouseLocation) { return }
+        hidePanel()
+    }
+
+    private func handleOutsideClick() {
+        guard panelPinned, panel.isVisible else { return }
+        if panel.frame.contains(NSEvent.mouseLocation) { return }
+        hidePanel()
     }
 
     private func setPanelRoot(_ root: AnyView) {
@@ -308,6 +362,8 @@ final class StatusBarController: NSObject {
         hideTimer?.invalidate()
         hideTimer = nil
         panelMouseInside = false
+        panelPinned = false
+        removeOutsideClickMonitor()
         guard panel.isVisible || panelTarget != nil else { return }
         panel.orderOut(nil)
         panelTarget = nil
