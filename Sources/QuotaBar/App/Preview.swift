@@ -144,8 +144,8 @@ enum PreviewRunner {
         saveView(SettingsView(center: center), size: CGSize(width: 640, height: 760), dark: true, to: directory, name: "settings-dark")
         saveView(SettingsView(center: center), size: CGSize(width: 640, height: 760), dark: false, to: directory, name: "settings-light")
         saveView(SettingsView(center: mergedCenter), size: CGSize(width: 640, height: 760), dark: true, to: directory, name: "settings-merged-dark")
-        saveView(AboutView(version: "1.0.4"), size: AboutView.size, dark: true, to: directory, name: "about-dark")
-        saveView(AboutView(version: "1.0.4"), size: AboutView.size, dark: false, to: directory, name: "about-light")
+        saveView(AboutView(version: "1.0.5"), size: AboutView.size, dark: true, to: directory, name: "about-dark")
+        saveView(AboutView(version: "1.0.5"), size: AboutView.size, dark: false, to: directory, name: "about-light")
     }
 
     @MainActor
